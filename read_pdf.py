@@ -80,6 +80,20 @@ def rank_semantic(question: str, pages: list[GuidePage]) -> list[tuple[float, Gu
     return sorted(matches, key=lambda match: match[0], reverse=True)
 
 
+def merge_rankings(
+    keyword_matches: list[tuple[float, GuidePage]],
+    semantic_matches: list[tuple[float, GuidePage]],
+) -> list[tuple[float, GuidePage]]:
+    scores: dict[GuidePage, float] = {}
+    # A tie keeps the semantic order because those pages are inserted first.
+    for ranking in (semantic_matches, keyword_matches):
+        for position, (_, page) in enumerate(ranking, start=1):
+            scores[page] = scores.get(page, 0) + 1 / (60 + position)
+
+    matches = [(score, page) for page, score in scores.items()]
+    return sorted(matches, key=lambda match: match[0], reverse=True)
+
+
 def generate_answer(question: str, passage: str) -> str:
     payload = {
         "model": MODEL,
@@ -98,7 +112,7 @@ def generate_answer(question: str, passage: str) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Ask CampusDesk about the local PDF guides.")
     parser.add_argument(
-        "--search", choices=("keyword", "semantic", "compare"), default="keyword",
+        "--search", choices=("keyword", "semantic", "hybrid", "compare"), default="keyword",
         help="Select a search method, or compare the top three results without asking Qwen.",
     )
     mode = parser.parse_args().search
@@ -123,11 +137,21 @@ def main() -> None:
                 print(f"  {score:g}  {page.source}")
 
             print("\nSemantic search (cosine similarity)")
-            for score, page in rank_semantic(question, pages)[:3]:
+            semantic_matches = rank_semantic(question, pages)
+            for score, page in semantic_matches[:3]:
                 print(f"  {score:.3f}  {page.source}")
+
+            print("\nHybrid search (reciprocal rank fusion)")
+            for score, page in merge_rankings(keyword_matches, semantic_matches)[:3]:
+                print(f"  {score:.5f}  {page.source}")
             return
 
-        matches = rank_keywords(question, pages) if mode == "keyword" else rank_semantic(question, pages)
+        if mode == "keyword":
+            matches = rank_keywords(question, pages)
+        else:
+            matches = rank_semantic(question, pages)
+            if mode == "hybrid":
+                matches = merge_rankings(rank_keywords(question, pages), matches)
         if not matches:
             print("No matching passage found in the campus guides.")
             return

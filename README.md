@@ -1,6 +1,6 @@
 # CampusDesk
 
-CampusDesk is a local Python assistant for six fictional campus PDF guides. It ranks pages by keyword overlap or semantic similarity and uses a local Qwen model to answer from the selected page. The script displays the source filename and page number.
+CampusDesk is a local Python assistant for six fictional campus PDF guides. It offers keyword, semantic, and hybrid search and uses a local Qwen model to answer from the selected page. The script displays the source filename and page number.
 
 ## Run on Windows
 
@@ -22,6 +22,26 @@ Try **Where can I reset my password?** The answer should point you to the librar
 .\.venv\Scripts\python.exe .\read_pdf.py --search compare
 ```
 
-Try **I forgot my login credentials**. In the live test, keyword search found no matching page, while semantic search ranked the password-reset guide first. Comparison mode displays up to three results from each search method. Omit `--search` to use keyword search and generate an answer.
+Try **I forgot my login credentials**. In the live test, keyword search found no matching page, while semantic and hybrid search ranked the password-reset guide first. Comparison mode displays up to three results from each search method. Use `--search hybrid` to generate an answer from the combined ranking or omit `--search` to use keyword search.
+
+Hybrid search uses reciprocal rank fusion. A page at position `r` in either ranking gets `1 / (60 + r)` added to its total. A page found by both methods gets a contribution from each.
 
 This terminal prototype searches one page at a time and computes embeddings on demand. The local model can make mistakes, so use the displayed source to check an answer.
+
+## Retrieval evaluation
+
+Run ten fixed questions against the six sample guides:
+
+```powershell
+.\.venv\Scripts\python.exe .\evaluate_search.py
+```
+
+Each question has an expected PDF page. The script checks whether that page ranks first or appears in the top three, using the same search functions as the app.
+
+| Search method | Correct page first | Correct page in the top three |
+| --- | ---: | ---: |
+| Keyword | 8/10 | 8/10 |
+| Semantic | 10/10 | 10/10 |
+| Hybrid | 9/10 | 10/10 |
+
+Keyword search missed “I forgot my login credentials.” Semantic and hybrid search both found the password-reset guide. For “Someone stole my campus card. How do I get another one?”, semantic search ranked the student ID guide first, while keyword and hybrid search put the Wi-Fi guide first. Hybrid still included the correct guide in its top three. This evaluation measures retrieval on ten answerable questions from a small fictional dataset.
