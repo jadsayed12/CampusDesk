@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CampusDesk</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f1f4ee; color: #162b26; font: 1rem/1.55 system-ui, sans-serif; }
+    header { border-bottom: 1px solid #ced9ce; }
+    header div, main { width: min(100% - 2rem, 44rem); margin: auto; }
+    header div { padding: 1rem 0; font-weight: 750; }
+    main { padding: clamp(2rem, 7vw, 5rem) 0 4rem; }
+    h1 { font: 500 clamp(2.35rem, 6vw, 4rem)/1.04 Georgia, serif; letter-spacing: -.045em; margin: 0; }
+    main > p { margin: .9rem 0 2rem; color: #42584f; }
+    form, article { background: #fff; border: 1px solid #c9d6cb; border-radius: 1rem; padding: clamp(1rem, 4vw, 1.5rem); }
+    label, h2 { display: block; font-weight: 700; margin: 0 0 .55rem; }
+    textarea { width: 100%; min-height: 6rem; resize: vertical; padding: .75rem; border: 1px solid #809589; border-radius: .55rem; font: inherit; color: inherit; }
+    button { font: inherit; cursor: pointer; }
+    button:disabled { cursor: wait; opacity: .65; }
+    :focus-visible { outline: 3px solid #498e76; outline-offset: 3px; }
+    .actions { display: flex; gap: .9rem; flex-wrap: wrap; align-items: center; margin-top: .65rem; }
+    .ask { border: 0; background: #174c3c; color: #fff; padding: .62rem 1.3rem; border-radius: .55rem; font-weight: 700; }
+    .examples { display: flex; gap: .5rem; flex-wrap: wrap; margin: 1rem 0; }
+    .examples button { background: transparent; border: 1px solid #98ada0; border-radius: 2rem; padding: .35rem .75rem; color: #224b3e; }
+    article { margin-top: 1.4rem; }
+    article p { white-space: pre-wrap; overflow-wrap: anywhere; }
+    a { color: #175a45; font-weight: 650; }
+    summary { margin-top: .85rem; cursor: pointer; }
+    #error { color: #922b24; }
+  </style>
+</head>
+<body>
+  <header><div>CampusDesk</div></header>
+  <main>
+    <h1>Ask the campus guides</h1>
+    <p>Get an answer from the sample campus PDFs and open the page it came from.</p>
+    <form id="question-form">
+      <label for="question">Your question</label>
+      <textarea id="question" maxlength="500" required placeholder="How do I request an official transcript?"></textarea>
+      <div class="actions">
+        <button class="ask" type="submit">Ask CampusDesk</button>
+        <span id="status" role="status"></span>
+      </div>
+      <p id="error" role="alert" hidden></p>
+    </form>
+    <div class="examples" aria-label="Example questions">
+      <button type="button" data-question="I forgot my login credentials. Where can I get help?">Password help</button>
+      <button type="button" data-question="How do I request an official transcript?">Official transcript</button>
+    </div>
+    <article id="result" aria-live="polite" hidden>
+      <h2>Answer</h2>
+      <p id="answer"></p>
+      <a id="source" target="_blank" rel="noopener"></a>
+      <details>
+        <summary>Text sent to Qwen</summary>
+        <p id="excerpt"></p>
+      </details>
+    </article>
+  </main>
+  <script>
+    const form = document.querySelector("#question-form");
+    const questionInput = document.querySelector("#question");
+    const askButton = form.querySelector("button");
+    const status = document.querySelector("#status");
+    const errorMessage = document.querySelector("#error");
+    const result = document.querySelector("#result");
+    const sourceLink = document.querySelector("#source");
+
+    for (const example of document.querySelectorAll("[data-question]")) {
+      example.addEventListener("click", () => {
+        questionInput.value = example.dataset.question;
+        questionInput.focus();
+      });
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const question = questionInput.value.trim();
+      result.hidden = true;
+      errorMessage.hidden = true;
+      if (!question) {
+        errorMessage.textContent = "Enter a question about the campus guides.";
+        errorMessage.hidden = false;
+        return;
+      }
+      askButton.disabled = true;
+      status.textContent = "Searching the guides and writing an answer…";
+
+      try {
+        const response = await fetch("/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question })
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(typeof data.detail === "string" ? data.detail : "CampusDesk could not answer. Try again.");
+        }
+
+        document.querySelector("#answer").textContent = data.answer;
+        document.querySelector("#excerpt").textContent = data.source.excerpt;
+        sourceLink.textContent = data.source.filename + ", page " + data.source.page;
+        sourceLink.href = "/guides/" + encodeURIComponent(data.source.filename) + "#page=" + data.source.page;
+        result.hidden = false;
+      } catch (error) {
+        errorMessage.textContent = error.message;
+        errorMessage.hidden = false;
+      } finally {
+        status.textContent = "";
+        askButton.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

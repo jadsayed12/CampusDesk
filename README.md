@@ -16,6 +16,16 @@ ollama pull all-minilm
 
 Try **Where can I reset my password?** The answer should point you to the library help desk and cite `campus-guide.pdf, page 1`.
 
+## Open the browser demo
+
+With both Ollama models installed, run:
+
+```powershell
+.\.venv\Scripts\python.exe .\app.py
+```
+
+Open [CampusDesk on your laptop](http://127.0.0.1:8000/). Try the password or transcript example, then click **Ask CampusDesk**. The page sends your question to the local FastAPI endpoint, which uses semantic search and Qwen. Open the linked PDF page or expand **Text sent to Qwen** to inspect the source. Press Ctrl+C in the terminal to stop the server.
+
 ## Compare search methods
 
 ```powershell
