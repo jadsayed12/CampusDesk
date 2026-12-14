@@ -27,14 +27,36 @@
     article p { white-space: pre-wrap; overflow-wrap: anywhere; }
     a { color: #175a45; font-weight: 650; }
     summary { margin-top: .85rem; cursor: pointer; }
-    #error { color: #922b24; }
+    #error, #upload-error { color: #922b24; }
+    .uploads { margin-bottom: 1.25rem; }
+    .uploads fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+    .uploads legend { font-weight: 700; margin-bottom: .45rem; }
+    .uploads input { max-width: 100%; font: inherit; }
+    .uploads button { border: 1px solid #98ada0; border-radius: .55rem; background: #fff; color: #224b3e; padding: .4rem .7rem; }
+    #scope { margin: .65rem 0 0; overflow-wrap: anywhere; }
   </style>
 </head>
 <body>
   <header><div>CampusDesk</div></header>
   <main>
     <h1>Ask the campus guides</h1>
-    <p>Get an answer from the sample campus PDFs and open the page it came from.</p>
+    <p>Ask across the campus guides or choose a PDF to search on its own.</p>
+    <section class="uploads" aria-label="PDF selection">
+      <fieldset id="upload-controls">
+        <legend>Choose a PDF</legend>
+        <input id="pdf" type="file" accept=".pdf,application/pdf" aria-label="Choose a PDF">
+        <div id="upload-choices" hidden>
+          <p>What would you like to do with this PDF?</p>
+          <div class="actions">
+            <button type="button" data-scope="collection">Add to campus guides</button>
+            <button type="button" data-scope="single">Ask about this PDF only</button>
+          </div>
+        </div>
+        <p id="scope" role="status">Searching all campus guides.</p>
+        <button id="reset-scope" type="button" hidden>Search all campus guides</button>
+        <p id="upload-error" role="alert" hidden></p>
+      </fieldset>
+    </section>
     <form id="question-form">
       <label for="question">Your question</label>
       <textarea id="question" maxlength="500" required placeholder="How do I request an official transcript?"></textarea>
@@ -66,6 +88,64 @@
     const errorMessage = document.querySelector("#error");
     const result = document.querySelector("#result");
     const sourceLink = document.querySelector("#source");
+    const pdfInput = document.querySelector("#pdf");
+    const uploadControls = document.querySelector("#upload-controls");
+    const uploadChoices = document.querySelector("#upload-choices");
+    const uploadError = document.querySelector("#upload-error");
+    const scopeMessage = document.querySelector("#scope");
+    const resetScope = document.querySelector("#reset-scope");
+    let selectedDocument = null;
+
+    pdfInput.addEventListener("change", () => {
+      uploadChoices.hidden = !pdfInput.files.length;
+      uploadError.hidden = true;
+    });
+
+    resetScope.addEventListener("click", () => {
+      selectedDocument = null;
+      scopeMessage.textContent = "Searching all campus guides.";
+      resetScope.hidden = true;
+      result.hidden = true;
+      questionInput.focus();
+    });
+
+    for (const button of uploadChoices.querySelectorAll("button")) {
+      button.addEventListener("click", async () => {
+        const file = pdfInput.files[0];
+        if (!file) return;
+        const scope = button.dataset.scope;
+        uploadError.hidden = true;
+        uploadControls.disabled = true;
+        askButton.disabled = true;
+        try {
+          const params = new URLSearchParams({ filename: file.name, scope });
+          const response = await fetch("/uploads?" + params, {
+            method: "POST",
+            headers: { "Content-Type": "application/pdf" },
+            body: file
+          });
+          const data = await response.json();
+          if (!response.ok) {
+            throw new Error(typeof data.detail === "string" ? data.detail : "The PDF could not be saved.");
+          }
+          selectedDocument = scope === "single" ? data.document_id : null;
+          scopeMessage.textContent = selectedDocument
+            ? "Searching only " + data.filename + "."
+            : data.filename + " added. Searching all campus guides.";
+          resetScope.hidden = !selectedDocument;
+          pdfInput.value = "";
+          uploadChoices.hidden = true;
+          result.hidden = true;
+          questionInput.focus();
+        } catch (error) {
+          uploadError.textContent = error.message;
+          uploadError.hidden = false;
+        } finally {
+          uploadControls.disabled = false;
+          askButton.disabled = false;
+        }
+      });
+    }
 
     for (const example of document.querySelectorAll("[data-question]")) {
       example.addEventListener("click", () => {
@@ -76,6 +156,7 @@
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
+      if (askButton.disabled) return;
       const question = questionInput.value.trim();
       result.hidden = true;
       errorMessage.hidden = true;
@@ -85,13 +166,14 @@
         return;
       }
       askButton.disabled = true;
+      uploadControls.disabled = true;
       status.textContent = "Searching the guides and writing an answer…";
 
       try {
         const response = await fetch("/ask", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ question })
+          body: JSON.stringify({ question, document_id: selectedDocument })
         });
         const data = await response.json();
         if (!response.ok) {
@@ -101,7 +183,7 @@
         document.querySelector("#answer").textContent = data.answer;
         document.querySelector("#excerpt").textContent = data.source.excerpt;
         sourceLink.textContent = data.source.filename + ", page " + data.source.page;
-        sourceLink.href = "/guides/" + encodeURIComponent(data.source.filename) + "#page=" + data.source.page;
+        sourceLink.href = data.source.url + "#page=" + data.source.page;
         result.hidden = false;
       } catch (error) {
         errorMessage.textContent = error.message;
@@ -109,6 +191,7 @@
       } finally {
         status.textContent = "";
         askButton.disabled = false;
+        uploadControls.disabled = false;
       }
     });
   </script>

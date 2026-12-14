@@ -24,6 +24,7 @@ class GuidePage:
     filename: str
     number: int
     text: str
+    document_id: str | None = None
 
     @property
     def source(self) -> str:
@@ -38,10 +39,16 @@ def keywords(text: str) -> set[str]:
 def read_pages() -> list[GuidePage]:
     pages = []
     for path in sorted(Path(__file__).parent.glob("*.pdf")):
-        for number, page in enumerate(PdfReader(path).pages, start=1):
-            text = page.extract_text().strip()
-            if text:
-                pages.append(GuidePage(path.name, number, text))
+        pages.extend(extract_pages(PdfReader(path), path.name))
+    return pages
+
+
+def extract_pages(reader: PdfReader, filename: str, document_id: str | None = None) -> list[GuidePage]:
+    pages = []
+    for number, page in enumerate(reader.pages, start=1):
+        text = page.extract_text().strip()
+        if text:
+            pages.append(GuidePage(filename, number, text, document_id))
     return pages
 
 

@@ -26,6 +26,15 @@ With both Ollama models installed, run:
 
 Open [CampusDesk on your laptop](http://127.0.0.1:8000/). Try the password or transcript example, then click **Ask CampusDesk**. The page sends your question to the local FastAPI endpoint, which uses semantic search and Qwen. Open the linked PDF page or expand **Text sent to Qwen** to inspect the source. Press Ctrl+C in the terminal to stop the server.
 
+### Choose a PDF
+
+Choose a text-based PDF of up to 10 MB and 50 pages, then select how to use it:
+
+- **Add to campus guides** saves it in the local collection so browser searches can find it alongside the sample guides, including after a server restart.
+- **Ask about this PDF only** limits browser searches to the selected file. Choose **Search all campus guides** to return to the collection. Reloading the page also returns to the collection.
+
+Both choices store the file on your laptop in the Git-ignored `uploads/` folder. Stopping the CampusDesk server with Ctrl+C deletes its single-file uploads. The next startup also clears files left after an unexpected shutdown. Collection uploads stay saved and searchable. Refreshing the browser switches to collection search without deleting the single-file uploads.
+
 ## Compare search methods
 
 ```powershell
