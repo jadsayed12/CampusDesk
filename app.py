@@ -1,4 +1,5 @@
 import re
+from secrets import compare_digest, token_urlsafe
 from contextlib import asynccontextmanager
 from io import BytesIO
 from pathlib import Path
@@ -7,20 +8,51 @@ from urllib.error import HTTPError, URLError
 from uuid import UUID, uuid4
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 from starlette.concurrency import run_in_threadpool
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from read_pdf import extract_pages, generate_answer, rank_semantic, read_pages
+from read_pdf import extract_pages, generate_answer, rank_semantic
 
 
 ROOT = Path(__file__).resolve().parent
 UPLOADS = ROOT / "uploads"
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_PDF_PAGES = 50
+COOKIE = "campusdesk_session"
+ACCOUNTS = {"admin": ("admin", None), "engineering": ("student", "engineering"), "medicine": ("student", "medicine")}
+passwords: dict[str, str] = {}
+sessions: dict[str, str | None] = {}
+
+
+class DocumentMetadata(BaseModel):
+    title: str = Field(max_length=120)
+    department: Literal["engineering", "medicine"] | None = None
+
+
+def metadata_path(path: Path) -> Path:
+    return path.parent / "metadata.json"
+
+
+def visible(meta: DocumentMetadata, username: str | None) -> bool:
+    role, department = ACCOUNTS.get(username, ("guest", None))
+    return meta.department is None or role == "admin" or department == meta.department
+
+
+def collection(username: str | None):
+    for path in sorted(ROOT.glob("*.pdf")):
+        yield path, None, DocumentMetadata(title=path.stem.replace("-", " ").title())
+    for path in sorted((UPLOADS / "catalog").glob("*/*.pdf")):
+        try:
+            meta = DocumentMetadata.model_validate_json(metadata_path(path).read_bytes())
+        except (OSError, ValidationError):
+            continue
+        if visible(meta, username):
+            yield path, path.parent.name, meta
 
 
 def remove_single_uploads() -> None:
@@ -34,7 +66,7 @@ def remove_single_uploads() -> None:
             if str(document_id) != folder.name or not folder.is_dir() or folder.resolve() != folder:
                 continue
             for path in folder.iterdir():
-                if path.is_file() and (path.suffix == ".pdf" or path.name == "upload.part"):
+                if path.is_file() and (path.suffix == ".pdf" or path.name in {"upload.part", "owner.txt"}):
                     path.unlink()
             if not any(folder.iterdir()):
                 folder.rmdir()
@@ -43,13 +75,75 @@ def remove_single_uploads() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     remove_single_uploads()
+    passwords.update({username: token_urlsafe(12) for username in ACCOUNTS})
+    print("CampusDesk local demo accounts (passwords reset on each restart):", flush=True)
+    for username, password in passwords.items():
+        print(f"  {username}: {password}", flush=True)
     try:
         yield
     finally:
+        sessions.clear()
+        passwords.clear()
         remove_single_uploads()
 
 
 app = FastAPI(title="CampusDesk", lifespan=lifespan)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+
+
+@app.middleware("http")
+async def no_cache(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def new_session(response: Response, username: str | None) -> str:
+    token = token_urlsafe(32)
+    sessions[token] = username
+    response.set_cookie(COOKIE, token, httponly=True, samesite="strict")
+    return token
+
+
+class Login(BaseModel):
+    username: str = Field(max_length=30)
+    password: str = Field(max_length=100)
+
+
+@app.post("/session")
+def sign_in(body: Login, request: Request, response: Response):
+    expected = passwords.get(body.username)
+    if expected is None or not compare_digest(body.password.encode(), expected.encode()):
+        raise HTTPException(401, "Check the demo username and password in the server terminal.")
+    sessions.pop(request.cookies.get(COOKIE), None)
+    new_session(response, body.username)
+    return {"username": body.username}
+
+
+@app.post("/sign-out")
+def sign_out(request: Request, response: Response):
+    sessions.pop(request.cookies.get(COOKIE), None)
+    response.delete_cookie(COOKIE)
+    return {"username": None}
+
+
+def source_url(filename: str, document_id: str | None) -> str:
+    if document_id:
+        return str(app.url_path_for("uploaded_guide", document_id=document_id))
+    return str(app.url_path_for("guide", filename=filename))
+
+
+@app.get("/collection")
+def list_collection(request: Request):
+    username = sessions.get(request.cookies.get(COOKIE))
+    role, department = ACCOUNTS.get(username, ("guest", None))
+    return {
+        "username": username, "role": role, "department": department,
+        "documents": [
+            {**meta.model_dump(), "filename": path.name, "url": source_url(path.name, document_id)}
+            for path, document_id, meta in collection(username)
+        ],
+    }
 
 
 class Question(BaseModel):
@@ -62,7 +156,7 @@ def home():
     return FileResponse(ROOT / "web" / "index.html", media_type="text/html")
 
 
-def save_pdf(data: bytearray, filename: str, scope: str) -> dict:
+def save_pdf(data: bytearray, filename: str, scope: str, metadata: DocumentMetadata, token: str | None) -> dict:
     if not data.startswith(b"%PDF-"):
         raise HTTPException(415, "Choose a PDF file.")
 
@@ -83,6 +177,10 @@ def save_pdf(data: bytearray, filename: str, scope: str) -> dict:
     pending = folder / "upload.part"
     try:
         pending.write_bytes(data)
+        if scope == "catalog":
+            (folder / "metadata.json").write_text(metadata.model_dump_json(), encoding="utf-8")
+        else:
+            (folder / "owner.txt").write_text(token or "", encoding="utf-8")
         pending.replace(folder / filename)
     finally:
         pending.unlink(missing_ok=True)
@@ -90,7 +188,15 @@ def save_pdf(data: bytearray, filename: str, scope: str) -> dict:
 
 
 @app.post("/uploads", status_code=201)
-async def upload_pdf(request: Request, filename: str, scope: Literal["collection", "single"]):
+async def upload_pdf(
+    request: Request, response: Response, filename: str, scope: Literal["collection", "single"],
+    title: str = "", department: Literal["engineering", "medicine"] | None = None,
+):
+    token = request.cookies.get(COOKIE)
+    if scope == "collection":
+        if sessions.get(token) != "admin":
+            raise HTTPException(403, "Sign in as admin to add a document to the collection.")
+    metadata = DocumentMetadata(title=title.strip()[:120] or filename[:120], department=department)
     if request.headers.get("content-type") != "application/pdf" or not filename.lower().endswith(".pdf"):
         raise HTTPException(415, "Choose a PDF file.")
     filename = re.sub(r"[^\w.-]", "_", filename[:-4]).strip(".")[:100] or "document"
@@ -103,29 +209,38 @@ async def upload_pdf(request: Request, filename: str, scope: Literal["collection
         if len(data) + len(chunk) > MAX_UPLOAD_BYTES:
             raise HTTPException(413, "Choose a PDF that is 10 MB or smaller.")
         data.extend(chunk)
-    return await run_in_threadpool(save_pdf, data, f"{filename}.pdf", scope)
+    if scope == "single" and token not in sessions:
+        response_token = token_urlsafe(32)
+        result = await run_in_threadpool(save_pdf, data, f"{filename}.pdf", "single", metadata, response_token)
+        sessions[response_token] = None
+        response.set_cookie(COOKIE, response_token, httponly=True, samesite="strict")
+        return result
+    storage = "catalog" if scope == "collection" else "single"
+    return await run_in_threadpool(save_pdf, data, f"{filename}.pdf", storage, metadata, token)
 
 
-def single_pdf(document_id: UUID) -> Path:
+def single_pdf(document_id: UUID, token: str | None) -> Path:
     path = next((UPLOADS / "single" / str(document_id)).glob("*.pdf"), None)
-    if path is None:
+    owner = path.parent / "owner.txt" if path is not None else None
+    if token not in sessions or owner is None or not owner.is_file() or owner.read_text(encoding="utf-8") != token:
         raise HTTPException(404, "Selected PDF not found. Choose it again.")
     return path
 
 
 @app.post("/ask")
-def ask(body: Question):
+def ask(body: Question, request: Request):
     question = body.question.strip()
     if not question:
         raise HTTPException(422, "Enter a question about the campus guides.")
 
+    token = request.cookies.get(COOKIE)
     if body.document_id is not None:
-        path = single_pdf(body.document_id)
+        path = single_pdf(body.document_id, token)
         pages = extract_pages(PdfReader(path), path.name, path.parent.name)
     else:
-        pages = read_pages()
-        for path in sorted((UPLOADS / "collection").glob("*/*.pdf")):
-            pages.extend(extract_pages(PdfReader(path), path.name, path.parent.name))
+        pages = []
+        for path, document_id, _ in collection(sessions.get(token)):
+            pages.extend(extract_pages(PdfReader(path), path.name, document_id))
     if not pages:
         raise HTTPException(503, "No readable campus guides are available.")
 
@@ -145,17 +260,17 @@ def ask(body: Question):
             "filename": page.filename,
             "page": page.number,
             "excerpt": page.text,
-            "url": str(app.url_path_for("uploaded_guide", document_id=page.document_id))
-            if page.document_id else str(app.url_path_for("guide", filename=page.filename)),
+            "url": source_url(page.filename, page.document_id),
         },
     }
 
 
 @app.get("/uploaded-guides/{document_id}")
-def uploaded_guide(document_id: UUID):
-    path = next((UPLOADS / "collection" / str(document_id)).glob("*.pdf"), None)
+def uploaded_guide(document_id: UUID, request: Request):
+    token = request.cookies.get(COOKIE)
+    path = next((path for path, key, _ in collection(sessions.get(token)) if key == str(document_id)), None)
     if path is None:
-        path = single_pdf(document_id)
+        path = single_pdf(document_id, token)
     return FileResponse(path, media_type="application/pdf")
 
 

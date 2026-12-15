@@ -34,6 +34,18 @@
     .uploads input { max-width: 100%; font: inherit; }
     .uploads button { border: 1px solid #98ada0; border-radius: .55rem; background: #fff; color: #224b3e; padding: .4rem .7rem; }
     #scope { margin: .65rem 0 0; overflow-wrap: anywhere; }
+    .collection { margin-bottom: 1.25rem; padding: 1rem 1.25rem; background: #fff; border: 1px solid #c9d6cb; border-radius: 1rem; }
+    .collection > summary { margin: 0; font-weight: 700; }
+    #login-form { padding: .75rem 0; border: 0; display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
+    #login-form[hidden], #document-metadata[hidden] { display: none; }
+    #login-form label, #document-metadata label { margin: 0; }
+    #login-form input, #document-metadata input, #document-metadata select { display: block; max-width: 100%; padding: .35rem; font: inherit; }
+    #login-form input { width: 12rem; }
+    #collection-list { padding-left: 1.25rem; }
+    #collection-list li { padding: .2rem 0; overflow-wrap: anywhere; }
+    #collection-list small { color: #42584f; }
+    #collection-error { color: #922b24; }
+    #document-metadata { margin-top: .75rem; }
   </style>
 </head>
 <body>
@@ -41,6 +53,18 @@
   <main>
     <h1>Ask the campus guides</h1>
     <p>Ask across the campus guides or choose a PDF to search on its own.</p>
+    <details class="collection" open>
+      <summary>Collection</summary>
+      <p id="account-status" role="status">Loading collection…</p>
+      <form id="login-form" hidden>
+        <label>Demo username <input name="username" autocomplete="username" required maxlength="30"></label>
+        <label>Password from server terminal <input name="password" type="password" autocomplete="current-password" required maxlength="100"></label>
+        <button type="submit">Sign in</button>
+      </form>
+      <button id="sign-out" type="button" hidden>Sign out</button>
+      <p id="collection-error" role="alert" hidden></p>
+      <ul id="collection-list"></ul>
+    </details>
     <section class="uploads" aria-label="PDF selection">
       <fieldset id="upload-controls">
         <legend>Choose a PDF</legend>
@@ -48,8 +72,19 @@
         <div id="upload-choices" hidden>
           <p>What would you like to do with this PDF?</p>
           <div class="actions">
-            <button type="button" data-scope="collection">Add to campus guides</button>
+            <button type="button" data-scope="collection" hidden>Add to campus guides</button>
             <button type="button" data-scope="single">Ask about this PDF only</button>
+          </div>
+          <p id="collection-upload-hint">Sign in as admin to add to campus guides.</p>
+          <div id="document-metadata" class="actions" hidden>
+            <label>Title <input id="document-title" maxlength="120" placeholder="Use the filename"></label>
+            <label>Who can access this PDF?
+              <select id="document-department">
+                <option value="">Everyone</option>
+                <option value="engineering">Engineering only</option>
+                <option value="medicine">Medicine only</option>
+              </select>
+            </label>
           </div>
         </div>
         <p id="scope" role="status">Searching all campus guides.</p>
@@ -94,7 +129,69 @@
     const uploadError = document.querySelector("#upload-error");
     const scopeMessage = document.querySelector("#scope");
     const resetScope = document.querySelector("#reset-scope");
+    const loginForm = document.querySelector("#login-form");
+    const signOut = document.querySelector("#sign-out");
+    const collectionError = document.querySelector("#collection-error");
     let selectedDocument = null;
+
+    async function refreshCollection() {
+      try {
+        const response = await fetch("/collection");
+        if (!response.ok) throw new Error("The collection could not be loaded.");
+        const data = await response.json();
+        const admin = data.role === "admin";
+        loginForm.hidden = !!data.username;
+        signOut.hidden = !data.username;
+        document.querySelector("#account-status").textContent = data.username
+          ? "Signed in as " + data.username + " · " + (data.department || data.role)
+          : "Guest · public guides";
+        document.querySelector('[data-scope="collection"]').hidden = !admin;
+        document.querySelector("#document-metadata").hidden = !admin;
+        document.querySelector("#collection-upload-hint").hidden = admin;
+        const list = document.querySelector("#collection-list");
+        list.replaceChildren();
+        for (const documentInfo of data.documents) {
+          const item = document.createElement("li");
+          const link = document.createElement("a");
+          link.href = documentInfo.url;
+          link.target = "_blank";
+          link.rel = "noopener";
+          link.textContent = documentInfo.title;
+          const metadata = document.createElement("small");
+          const access = { engineering: "Engineering only", medicine: "Medicine only" };
+          metadata.textContent = " · " + (access[documentInfo.department] || "Everyone");
+          item.append(link, metadata);
+          list.append(item);
+        }
+        collectionError.hidden = true;
+      } catch (error) {
+        collectionError.textContent = error.message;
+        collectionError.hidden = false;
+      }
+    }
+
+    async function changeSession(url, body) {
+      try {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body)
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Unable to change session.");
+        window.location.reload();
+      } catch (error) {
+        collectionError.textContent = error.message;
+        collectionError.hidden = false;
+      }
+    }
+
+    loginForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      changeSession("/session", Object.fromEntries(new FormData(loginForm)));
+    });
+    signOut.addEventListener("click", () => changeSession("/sign-out", {}));
+    refreshCollection();
 
     pdfInput.addEventListener("change", () => {
       uploadChoices.hidden = !pdfInput.files.length;
@@ -119,6 +216,11 @@
         askButton.disabled = true;
         try {
           const params = new URLSearchParams({ filename: file.name, scope });
+          if (scope === "collection") {
+            params.set("title", document.querySelector("#document-title").value);
+            const department = document.querySelector("#document-department").value;
+            if (department) params.set("department", department);
+          }
           const response = await fetch("/uploads?" + params, {
             method: "POST",
             headers: { "Content-Type": "application/pdf" },
@@ -136,6 +238,11 @@
           pdfInput.value = "";
           uploadChoices.hidden = true;
           result.hidden = true;
+          if (scope === "collection") {
+            document.querySelector("#document-title").value = "";
+            document.querySelector("#document-department").value = "";
+            await refreshCollection();
+          }
           questionInput.focus();
         } catch (error) {
           uploadError.textContent = error.message;

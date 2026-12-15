@@ -30,10 +30,16 @@ Open [CampusDesk on your laptop](http://127.0.0.1:8000/). Try the password or tr
 
 Choose a text-based PDF of up to 10 MB and 50 pages, then select how to use it:
 
-- **Add to campus guides** saves it in the local collection so browser searches can find it alongside the sample guides, including after a server restart.
+- **Add to campus guides** is available to the admin. Set a title and choose **Everyone**, **Engineering only**, or **Medicine only**. The PDF and its JSON metadata remain available after restart.
 - **Ask about this PDF only** limits browser searches to the selected file. Choose **Search all campus guides** to return to the collection. Reloading the page also returns to the collection.
 
 Both choices store the file on your laptop in the Git-ignored `uploads/` folder. Stopping the CampusDesk server with Ctrl+C deletes its single-file uploads. The next startup also clears files left after an unexpected shutdown. Collection uploads stay saved and searchable. Refreshing the browser switches to collection search without deleting the single-file uploads.
+
+### Collection and demo accounts
+
+The Collection panel lists the PDFs the current browser account can search and links to each file. Guests and all accounts can open public guides. Engineering and medicine students can also open documents restricted to their department. The admin can see all collection documents and add new ones. Collection uploads and their metadata are saved in `uploads/catalog/`. Single-use PDFs are kept in `uploads/single/` and scoped to the browser session that uploaded them.
+
+The server terminal prints a fresh password for each local demo account on startup (`admin`, `engineering`, and `medicine`). Use them to sign in through the Collection panel. Sessions reset when the server stops. To demonstrate permissions, upload a PDF as admin with **Engineering only**, then compare the list, search, and PDF link as each student. Access is checked server-side before ranking and again when opening a document.
 
 ## Compare search methods
 
