@@ -1,4 +1,5 @@
 import re
+from os import getenv
 from secrets import compare_digest, token_urlsafe
 from contextlib import asynccontextmanager
 from io import BytesIO
@@ -8,6 +9,7 @@ from urllib.error import HTTPError, URLError
 from uuid import UUID, uuid4
 
 import uvicorn
+import psycopg
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, ValidationError
@@ -17,6 +19,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from read_pdf import extract_pages, generate_answer, rank_semantic
+from search_index import find_collection_page
 
 
 ROOT = Path(__file__).resolve().parent
@@ -234,19 +237,30 @@ def ask(body: Question, request: Request):
         raise HTTPException(422, "Enter a question about the campus guides.")
 
     token = request.cookies.get(COOKIE)
-    if body.document_id is not None:
-        path = single_pdf(body.document_id, token)
-        pages = extract_pages(PdfReader(path), path.name, path.parent.name)
-    else:
-        pages = []
-        for path, document_id, _ in collection(sessions.get(token)):
-            pages.extend(extract_pages(PdfReader(path), path.name, document_id))
-    if not pages:
-        raise HTTPException(503, "No readable campus guides are available.")
-
     try:
-        _, page = rank_semantic(question, pages)[0]
+        database_url = getenv("CAMPUSDESK_DATABASE_URL")
+        if body.document_id is None and database_url:
+            documents = [
+                (path, document_id, meta.title, meta.department)
+                for path, document_id, meta in collection(sessions.get(token))
+            ]
+            page = find_collection_page(database_url, question, documents)
+        else:
+            if body.document_id is not None:
+                path = single_pdf(body.document_id, token)
+                sources = [(path, path.parent.name)]
+            else:
+                sources = [(path, key) for path, key, _ in collection(sessions.get(token))]
+            pages = [
+                page for path, key in sources
+                for page in extract_pages(PdfReader(path), path.name, key)
+            ]
+            page = rank_semantic(question, pages)[0][1] if pages else None
+        if page is None:
+            raise HTTPException(503, "No readable campus guides are available.")
         answer = generate_answer(question, page.text)
+    except psycopg.Error as error:
+        raise HTTPException(503, "Check that the CampusDesk database is running and its schema is installed.") from error
     except HTTPError as error:
         if error.code == 404:
             raise HTTPException(503, "Install the two Ollama models listed in the README.") from error

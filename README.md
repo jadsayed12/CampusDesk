@@ -41,6 +41,26 @@ The Collection panel lists the PDFs the current browser account can search and l
 
 The server terminal prints a fresh password for each local demo account on startup (`admin`, `engineering`, and `medicine`). Use them to sign in through the Collection panel. Sessions reset when the server stops. To demonstrate permissions, upload a PDF as admin with **Engineering only**, then compare the list, search, and PDF link as each student. Access is checked server-side before ranking and again when opening a document.
 
+## Local PostgreSQL setup
+
+With Docker Desktop running, start the database from the repository folder:
+
+```powershell
+docker compose up -d --wait
+Get-Content -Raw .\db\schema.sql | docker compose exec -T db psql -U campusdesk -d campusdesk -v ON_ERROR_STOP=1
+```
+
+PostgreSQL listens on `127.0.0.1:5433` and stores its data in a named Docker volume. The schema creates `documents` for titles, access settings, and flexible JSON metadata, and `document_pages` for extracted text, page numbers, and embeddings. An empty department means everyone can access a document.
+
+To use the saved index, start CampusDesk from the same PowerShell terminal:
+
+```powershell
+$env:CAMPUSDESK_DATABASE_URL = "postgresql://campusdesk:campusdesk-local@127.0.0.1:5433/campusdesk"
+.\.venv\Scripts\python.exe .\app.py
+```
+
+The first collection search indexes the PDFs your account can access. Later searches reuse the saved page embeddings and embed only the question. Uploads become indexed on the first permitted search. Single-use PDF searches still run directly and stay out of PostgreSQL. Without the environment variable, the browser app also searches collection PDFs directly.
+
 ## Compare search methods
 
 ```powershell
