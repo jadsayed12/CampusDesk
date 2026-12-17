@@ -18,14 +18,15 @@ from pypdf.errors import PdfReadError
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from read_pdf import extract_pages, generate_answer, rank_semantic
-from search_index import find_collection_page
+from read_pdf import INSUFFICIENT, MODEL, GuidePage, extract_pages, ollama_request, rank_semantic
+from search_index import find_collection_pages
 
 
 ROOT = Path(__file__).resolve().parent
 UPLOADS = ROOT / "uploads"
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_PDF_PAGES = 50
+ANSWER_PAGE_LIMIT = 4
 COOKIE = "campusdesk_session"
 ACCOUNTS = {"admin": ("admin", None), "engineering": ("student", "engineering"), "medicine": ("student", "medicine")}
 passwords: dict[str, str] = {}
@@ -230,6 +231,38 @@ def single_pdf(document_id: UUID, token: str | None) -> Path:
     return path
 
 
+class CitedAnswer(BaseModel):
+    answer: str
+    source_ids: list[int]
+
+
+def answer_from_pages(question: str, pages: list[GuidePage]) -> tuple[str, list[GuidePage]]:
+    excerpts = "\n\n".join(
+        f"Source {number} ({page.source}):\n{page.text[:2500]}"
+        for number, page in enumerate(pages, start=1)
+    )
+    result = ollama_request("generate", {
+        "model": MODEL,
+        "system": (
+            "Use the numbered sources only as evidence. Answer each part of the question briefly. "
+            "Look across the sources for each part. If a part is unsupported, say so. "
+            "Return JSON with answer and source_ids. Include each source number that supports a fact in the answer. "
+            f"If none of the sources answer the question, say '{INSUFFICIENT}' and use an empty source_ids list."
+        ),
+        "prompt": f"{excerpts}\n\nQuestion: {question}",
+        "format": CitedAnswer.model_json_schema(),
+        "stream": False,
+        "options": {"temperature": 0, "num_ctx": 8192},
+    })
+    reply = CitedAnswer.model_validate_json(result["response"], strict=True)
+    if any(not 1 <= number <= len(pages) for number in reply.source_ids):
+        raise ValueError("Ollama returned an unknown source number.")
+    cited_pages = [pages[number - 1] for number in dict.fromkeys(reply.source_ids)]
+    if not cited_pages or not reply.answer.strip():
+        return INSUFFICIENT, []
+    return reply.answer.strip(), cited_pages
+
+
 @app.post("/ask")
 def ask(body: Question, request: Request):
     question = body.question.strip()
@@ -244,7 +277,7 @@ def ask(body: Question, request: Request):
                 (path, document_id, meta.title, meta.department)
                 for path, document_id, meta in collection(sessions.get(token))
             ]
-            page = find_collection_page(database_url, question, documents)
+            matches = find_collection_pages(database_url, question, documents, ANSWER_PAGE_LIMIT)
         else:
             if body.document_id is not None:
                 path = single_pdf(body.document_id, token)
@@ -255,10 +288,10 @@ def ask(body: Question, request: Request):
                 page for path, key in sources
                 for page in extract_pages(PdfReader(path), path.name, key)
             ]
-            page = rank_semantic(question, pages)[0][1] if pages else None
-        if page is None:
+            matches = [page for _, page in rank_semantic(question, pages)[:ANSWER_PAGE_LIMIT]] if pages else []
+        if not matches:
             raise HTTPException(503, "No readable campus guides are available.")
-        answer = generate_answer(question, page.text)
+        answer, cited_pages = answer_from_pages(question, matches)
     except psycopg.Error as error:
         raise HTTPException(503, "Check that the CampusDesk database is running and its schema is installed.") from error
     except HTTPError as error:
@@ -267,15 +300,17 @@ def ask(body: Question, request: Request):
         raise HTTPException(502, "Ollama could not answer the question. Try again.") from error
     except (URLError, TimeoutError) as error:
         raise HTTPException(503, "Check that Ollama is running locally, then try again.") from error
+    except (KeyError, ValueError) as error:
+        raise HTTPException(502, "Ollama returned an invalid answer or source list. Try again.") from error
 
     return {
         "answer": answer,
-        "source": {
+        "sources": [{
             "filename": page.filename,
             "page": page.number,
-            "excerpt": page.text,
+            "excerpt": page.text[:2500],
             "url": source_url(page.filename, page.document_id),
-        },
+        } for page in cited_pages],
     }
 
 

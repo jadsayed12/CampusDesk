@@ -5,116 +5,165 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CampusDesk</title>
   <style>
+    :root { color-scheme: light; --navy: #142845; --ink: #172740; --muted: #526176; --line: #d9e2ee; --blue: #244fc1; }
     * { box-sizing: border-box; }
-    body { margin: 0; background: #f1f4ee; color: #162b26; font: 1rem/1.55 system-ui, sans-serif; }
-    header { border-bottom: 1px solid #ced9ce; }
-    header div, main { width: min(100% - 2rem, 44rem); margin: auto; }
-    header div { padding: 1rem 0; font-weight: 750; }
-    main { padding: clamp(2rem, 7vw, 5rem) 0 4rem; }
-    h1 { font: 500 clamp(2.35rem, 6vw, 4rem)/1.04 Georgia, serif; letter-spacing: -.045em; margin: 0; }
-    main > p { margin: .9rem 0 2rem; color: #42584f; }
-    form, article { background: #fff; border: 1px solid #c9d6cb; border-radius: 1rem; padding: clamp(1rem, 4vw, 1.5rem); }
-    label, h2 { display: block; font-weight: 700; margin: 0 0 .55rem; }
-    textarea { width: 100%; min-height: 6rem; resize: vertical; padding: .75rem; border: 1px solid #809589; border-radius: .55rem; font: inherit; color: inherit; }
-    button { font: inherit; cursor: pointer; }
+    [hidden] { display: none !important; }
+    body { margin: 0; background: #f3f6fb; color: var(--ink); font: 1rem/1.55 system-ui, sans-serif; }
+    button, input, select, textarea { font: inherit; }
+    button { cursor: pointer; }
     button:disabled { cursor: wait; opacity: .65; }
-    :focus-visible { outline: 3px solid #498e76; outline-offset: 3px; }
-    .actions { display: flex; gap: .9rem; flex-wrap: wrap; align-items: center; margin-top: .65rem; }
-    .ask { border: 0; background: #174c3c; color: #fff; padding: .62rem 1.3rem; border-radius: .55rem; font-weight: 700; }
-    .examples { display: flex; gap: .5rem; flex-wrap: wrap; margin: 1rem 0; }
-    .examples button { background: transparent; border: 1px solid #98ada0; border-radius: 2rem; padding: .35rem .75rem; color: #224b3e; }
-    article { margin-top: 1.4rem; }
-    article p { white-space: pre-wrap; overflow-wrap: anywhere; }
-    a { color: #175a45; font-weight: 650; }
-    summary { margin-top: .85rem; cursor: pointer; }
-    #error, #upload-error { color: #922b24; }
-    .uploads { margin-bottom: 1.25rem; }
-    .uploads fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
-    .uploads legend { font-weight: 700; margin-bottom: .45rem; }
-    .uploads input { max-width: 100%; font: inherit; }
-    .uploads button { border: 1px solid #98ada0; border-radius: .55rem; background: #fff; color: #224b3e; padding: .4rem .7rem; }
-    #scope { margin: .65rem 0 0; overflow-wrap: anywhere; }
-    .collection { margin-bottom: 1.25rem; padding: 1rem 1.25rem; background: #fff; border: 1px solid #c9d6cb; border-radius: 1rem; }
-    .collection > summary { margin: 0; font-weight: 700; }
-    #login-form { padding: .75rem 0; border: 0; display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
-    #login-form[hidden], #document-metadata[hidden] { display: none; }
-    #login-form label, #document-metadata label { margin: 0; }
-    #login-form input, #document-metadata input, #document-metadata select { display: block; max-width: 100%; padding: .35rem; font: inherit; }
-    #login-form input { width: 12rem; }
-    #collection-list { padding-left: 1.25rem; }
-    #collection-list li { padding: .2rem 0; overflow-wrap: anywhere; }
-    #collection-list small { color: #42584f; }
-    #collection-error { color: #922b24; }
-    #document-metadata { margin-top: .75rem; }
+    a { color: var(--blue); }
+    :focus-visible { outline: 3px solid #5280ec; outline-offset: 3px; }
+    .topbar { background: #fff; border-bottom: 1px solid var(--line); }
+    .topbar-inner, .layout { width: min(100% - 2.5rem, 76rem); margin-inline: auto; }
+    .topbar-inner { display: flex; justify-content: space-between; align-items: center; gap: .8rem; flex-wrap: wrap; padding: 1rem 0; }
+    .brand { display: flex; align-items: center; gap: .7rem; color: var(--navy); font-size: 1.22rem; font-weight: 800; letter-spacing: -.035em; }
+    .brand-mark { display: grid; place-items: center; width: 2.15rem; height: 2.15rem; border-radius: .6rem; background: var(--navy); color: white; font-size: .8rem; letter-spacing: 0; }
+    .account { position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }
+    #account-status { margin: 0; font-size: .875rem; color: var(--muted); }
+    .button, #login-panel > summary { display: inline-block; border: 1px solid var(--line); border-radius: .6rem; background: #fff; color: var(--ink); padding: .55rem .85rem; font-size: .875rem; font-weight: 650; }
+    .button:hover, #login-panel > summary:hover { background: #edf2fc; }
+    #login-panel > summary { cursor: pointer; list-style: none; }
+    #login-panel > summary::-webkit-details-marker { display: none; }
+    #login-form { position: absolute; z-index: 1; right: 0; top: calc(100% + .5rem); width: min(18rem, calc(100vw - 2.5rem)); display: grid; gap: .75rem; padding: 1rem; background: #fff; border: 1px solid var(--line); border-radius: .85rem; box-shadow: 0 12px 28px #14284520; }
+    label { font-size: .875rem; font-weight: 650; }
+    #login-form input, #document-metadata input, #document-metadata select { display: block; width: 100%; margin-top: .25rem; padding: .5rem; border: 1px solid #9bacc1; border-radius: .45rem; color: var(--ink); background: #fff; }
+    .layout { display: grid; grid-template-columns: minmax(15rem, 19rem) minmax(0, 1fr); gap: clamp(1.25rem, 4vw, 3rem); align-items: start; padding-block: clamp(1.4rem, 5vw, 3.5rem); }
+    .sidebar { grid-column: 1; grid-row: 1; display: grid; gap: 1rem; }
+    main { grid-column: 2; grid-row: 1; }
+    .collection { background: var(--navy); color: #fff; border-radius: 1rem; padding: 1.2rem; }
+    .collection > summary { font-size: 1.15rem; font-weight: 750; cursor: pointer; }
+    #collection-list { list-style: none; padding: 0; margin: .65rem 0 0; }
+    #collection-list li { border-top: 1px solid #ffffff29; padding: .62rem .2rem; overflow-wrap: anywhere; }
+    #collection-list a { color: #f4f7ff; font-size: .92rem; font-weight: 650; text-underline-offset: .2em; }
+    #collection-list small { display: block; color: #c9d8f1; font-size: .8rem; }
+    .card { background: #fff; border: 1px solid var(--line); border-radius: 1rem; padding: clamp(1rem, 3vw, 1.5rem); }
+    h1 { margin: 0; font: 500 clamp(2.35rem, 5vw, 3.85rem)/1.05 Georgia, serif; letter-spacing: -.045em; }
+    h2 { font-size: 1.12rem; margin: 0 0 .6rem; }
+    .intro { margin: .65rem 0 1.2rem; color: var(--muted); }
+    .scope-row, .actions, .examples { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+    .scope-row { margin-bottom: 1rem; }
+    #scope { margin: 0; padding: .35rem .7rem; border-radius: .45rem; background: #e6edfb; color: #233f78; font-size: .875rem; font-weight: 650; overflow-wrap: anywhere; }
+    #question-form label { display: block; margin-bottom: .45rem; }
+    textarea { display: block; width: 100%; min-height: 6.5rem; resize: vertical; padding: .8rem; border: 1px solid #9bacc1; border-radius: .65rem; color: inherit; background: #fbfcff; }
+    .actions { margin-top: .75rem; }
+    .ask { background: var(--blue); border-color: var(--blue); color: #fff; }
+    .ask:hover { background: #183da5; }
+    .examples { margin-top: 1rem; }
+    .examples button { background: #f3f6fc; }
+    .uploads fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+    .uploads legend { padding: 0; margin-bottom: .7rem; font-weight: 750; }
+    .uploads input[type="file"] { width: 100%; font-size: .875rem; }
+    .uploads input::file-selector-button { background: #edf2fc; border: 1px solid var(--line); border-radius: .45rem; padding: .4rem; color: var(--ink); cursor: pointer; }
+    #upload-choices p, #status { color: var(--muted); font-size: .875rem; }
+    #document-metadata { display: grid; gap: .55rem; margin-top: .75rem; }
+    #result { margin-top: 1rem; }
+    #result p { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .citation { padding: .75rem; background: #edf2fc; border-radius: .6rem; overflow-wrap: anywhere; }
+    .citation ul { margin: .35rem 0 0; padding-left: 1.25rem; }
+    .citation a { font-weight: 700; }
+    #result details > summary { margin-top: .8rem; cursor: pointer; }
+    [role="alert"] { color: #932721; }
+    #collection-error, #login-error { margin: 0; font-size: .875rem; }
+    #collection-error { color: #ffd7d3; margin-top: .5rem; }
+    @media (max-width: 760px) {
+      .layout { grid-template-columns: minmax(0, 1fr); }
+      main { grid-column: 1; }
+      .sidebar { grid-row: 2; }
+    }
+    @media (max-width: 420px) {
+      .topbar-inner, .layout { width: calc(100% - 1.5rem); }
+      #login-form { right: auto; left: 0; }
+    }
   </style>
 </head>
 <body>
-  <header><div>CampusDesk</div></header>
-  <main>
-    <h1>Ask the campus guides</h1>
-    <p>Ask across the campus guides or choose a PDF to search on its own.</p>
-    <details class="collection" open>
-      <summary>Collection</summary>
-      <p id="account-status" role="status">Loading collection…</p>
-      <form id="login-form" hidden>
-        <label>Demo username <input name="username" autocomplete="username" required maxlength="30"></label>
-        <label>Password from server terminal <input name="password" type="password" autocomplete="current-password" required maxlength="100"></label>
-        <button type="submit">Sign in</button>
-      </form>
-      <button id="sign-out" type="button" hidden>Sign out</button>
-      <p id="collection-error" role="alert" hidden></p>
-      <ul id="collection-list"></ul>
-    </details>
-    <section class="uploads" aria-label="PDF selection">
-      <fieldset id="upload-controls">
-        <legend>Choose a PDF</legend>
-        <input id="pdf" type="file" accept=".pdf,application/pdf" aria-label="Choose a PDF">
-        <div id="upload-choices" hidden>
-          <p>What would you like to do with this PDF?</p>
-          <div class="actions">
-            <button type="button" data-scope="collection" hidden>Add to campus guides</button>
-            <button type="button" data-scope="single">Ask about this PDF only</button>
-          </div>
-          <p id="collection-upload-hint">Sign in as admin to add to campus guides.</p>
-          <div id="document-metadata" class="actions" hidden>
-            <label>Title <input id="document-title" maxlength="120" placeholder="Use the filename"></label>
-            <label>Who can access this PDF?
-              <select id="document-department">
-                <option value="">Everyone</option>
-                <option value="engineering">Engineering only</option>
-                <option value="medicine">Medicine only</option>
-              </select>
-            </label>
-          </div>
-        </div>
-        <p id="scope" role="status">Searching all campus guides.</p>
-        <button id="reset-scope" type="button" hidden>Search all campus guides</button>
-        <p id="upload-error" role="alert" hidden></p>
-      </fieldset>
-    </section>
-    <form id="question-form">
-      <label for="question">Your question</label>
-      <textarea id="question" maxlength="500" required placeholder="How do I request an official transcript?"></textarea>
-      <div class="actions">
-        <button class="ask" type="submit">Ask CampusDesk</button>
-        <span id="status" role="status"></span>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">CD</span>CampusDesk</div>
+      <div class="account">
+        <p id="account-status" role="status">Loading account…</p>
+        <details id="login-panel" hidden>
+          <summary>Sign in</summary>
+          <form id="login-form">
+            <label>Demo username <input name="username" autocomplete="username" required maxlength="30"></label>
+            <label>Password from server terminal <input name="password" type="password" autocomplete="current-password" required maxlength="100"></label>
+            <button class="button ask" type="submit">Sign in</button>
+            <p id="login-error" role="alert" hidden></p>
+          </form>
+        </details>
+        <button id="sign-out" class="button" type="button" hidden>Sign out</button>
       </div>
-      <p id="error" role="alert" hidden></p>
-    </form>
-    <div class="examples" aria-label="Example questions">
-      <button type="button" data-question="I forgot my login credentials. Where can I get help?">Password help</button>
-      <button type="button" data-question="How do I request an official transcript?">Official transcript</button>
     </div>
-    <article id="result" aria-live="polite" hidden>
-      <h2>Answer</h2>
-      <p id="answer"></p>
-      <a id="source" target="_blank" rel="noopener"></a>
-      <details>
-        <summary>Text sent to Qwen</summary>
-        <p id="excerpt"></p>
+  </header>
+  <div class="layout">
+    <main>
+      <h1>Ask the campus guides</h1>
+      <p class="intro">Get an answer with links to the PDF pages it draws on.</p>
+      <div class="scope-row">
+        <p id="scope" role="status">Searching all accessible campus guides.</p>
+        <button id="reset-scope" class="button" type="button" hidden>Search all campus guides</button>
+      </div>
+      <form id="question-form" class="card">
+        <label for="question">Your question</label>
+        <textarea id="question" maxlength="500" required placeholder="How do I request an official transcript?"></textarea>
+        <div class="actions">
+          <button class="button ask" type="submit">Ask CampusDesk</button>
+          <span id="status" role="status"></span>
+        </div>
+        <div class="examples" aria-label="Example questions">
+          <button class="button" type="button" data-question="I forgot my login credentials. Where can I get help?">Password help</button>
+          <button class="button" type="button" data-question="How do I request an official transcript?">Official transcript</button>
+        </div>
+        <p id="error" role="alert" hidden></p>
+      </form>
+      <article id="result" class="card" aria-live="polite" hidden>
+        <h2>Answer</h2>
+        <p id="answer"></p>
+        <div id="citations" class="citation" hidden>
+          <strong>Sources</strong>
+          <ul id="source-list"></ul>
+        </div>
+        <details id="source-excerpts" hidden>
+          <summary>Read cited excerpts</summary>
+          <div id="excerpts"></div>
+        </details>
+      </article>
+    </main>
+    <aside class="sidebar" aria-label="Campus documents">
+      <details class="collection" open>
+        <summary>Collection <span id="collection-count"></span></summary>
+        <p id="collection-error" role="alert" hidden></p>
+        <ul id="collection-list"></ul>
       </details>
-    </article>
-  </main>
+      <section class="uploads card" aria-label="PDF selection">
+        <fieldset id="upload-controls">
+          <legend>Upload a PDF</legend>
+          <input id="pdf" type="file" accept=".pdf,application/pdf" aria-label="Choose a PDF">
+          <div id="upload-choices" hidden>
+            <p>Where should CampusDesk search?</p>
+            <button class="button" type="button" data-scope="single">Ask about this PDF only</button>
+            <p id="collection-upload-hint">Sign in as admin to add to campus guides.</p>
+            <div id="document-metadata" hidden>
+              <label>Title <input id="document-title" maxlength="120" placeholder="Use the filename"></label>
+              <label>Who can access this PDF?
+                <select id="document-department">
+                  <option value="">Everyone</option>
+                  <option value="engineering">Engineering only</option>
+                  <option value="medicine">Medicine only</option>
+                </select>
+              </label>
+            </div>
+            <div class="actions">
+              <button class="button" type="button" data-scope="collection" hidden>Add to campus guides</button>
+            </div>
+          </div>
+          <p id="upload-error" role="alert" hidden></p>
+        </fieldset>
+      </section>
+    </aside>
+
+  </div>
   <script>
     const form = document.querySelector("#question-form");
     const questionInput = document.querySelector("#question");
@@ -122,14 +171,19 @@
     const status = document.querySelector("#status");
     const errorMessage = document.querySelector("#error");
     const result = document.querySelector("#result");
-    const sourceLink = document.querySelector("#source");
+    const citations = document.querySelector("#citations");
+    const sourceList = document.querySelector("#source-list");
+    const sourceExcerpts = document.querySelector("#source-excerpts");
+    const excerpts = document.querySelector("#excerpts");
     const pdfInput = document.querySelector("#pdf");
     const uploadControls = document.querySelector("#upload-controls");
     const uploadChoices = document.querySelector("#upload-choices");
     const uploadError = document.querySelector("#upload-error");
     const scopeMessage = document.querySelector("#scope");
     const resetScope = document.querySelector("#reset-scope");
+    const loginPanel = document.querySelector("#login-panel");
     const loginForm = document.querySelector("#login-form");
+    const loginError = document.querySelector("#login-error");
     const signOut = document.querySelector("#sign-out");
     const collectionError = document.querySelector("#collection-error");
     let selectedDocument = null;
@@ -140,7 +194,7 @@
         if (!response.ok) throw new Error("The collection could not be loaded.");
         const data = await response.json();
         const admin = data.role === "admin";
-        loginForm.hidden = !!data.username;
+        loginPanel.hidden = !!data.username;
         signOut.hidden = !data.username;
         document.querySelector("#account-status").textContent = data.username
           ? "Signed in as " + data.username + " · " + (data.department || data.role)
@@ -149,6 +203,7 @@
         document.querySelector("#document-metadata").hidden = !admin;
         document.querySelector("#collection-upload-hint").hidden = admin;
         const list = document.querySelector("#collection-list");
+        document.querySelector("#collection-count").textContent = "(" + data.documents.length + ")";
         list.replaceChildren();
         for (const documentInfo of data.documents) {
           const item = document.createElement("li");
@@ -181,8 +236,9 @@
         if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Unable to change session.");
         window.location.reload();
       } catch (error) {
-        collectionError.textContent = error.message;
-        collectionError.hidden = false;
+        const message = url === "/session" ? loginError : collectionError;
+        message.textContent = error.message;
+        message.hidden = false;
       }
     }
 
@@ -200,7 +256,7 @@
 
     resetScope.addEventListener("click", () => {
       selectedDocument = null;
-      scopeMessage.textContent = "Searching all campus guides.";
+      scopeMessage.textContent = "Searching all accessible campus guides.";
       resetScope.hidden = true;
       result.hidden = true;
       questionInput.focus();
@@ -233,7 +289,7 @@
           selectedDocument = scope === "single" ? data.document_id : null;
           scopeMessage.textContent = selectedDocument
             ? "Searching only " + data.filename + "."
-            : data.filename + " added. Searching all campus guides.";
+            : data.filename + " added. Searching all accessible campus guides.";
           resetScope.hidden = !selectedDocument;
           pdfInput.value = "";
           uploadChoices.hidden = true;
@@ -288,9 +344,26 @@
         }
 
         document.querySelector("#answer").textContent = data.answer;
-        document.querySelector("#excerpt").textContent = data.source.excerpt;
-        sourceLink.textContent = data.source.filename + ", page " + data.source.page;
-        sourceLink.href = data.source.url + "#page=" + data.source.page;
+        sourceList.replaceChildren();
+        excerpts.replaceChildren();
+        for (const source of data.sources) {
+          const label = source.filename + ", page " + source.page;
+          const item = document.createElement("li");
+          const link = document.createElement("a");
+          link.textContent = label;
+          link.href = source.url + "#page=" + source.page;
+          link.target = "_blank";
+          link.rel = "noopener";
+          item.append(link);
+          sourceList.append(item);
+
+          const excerpt = document.createElement("p");
+          excerpt.textContent = label + "\n" + source.excerpt;
+          excerpts.append(excerpt);
+        }
+        citations.hidden = data.sources.length === 0;
+        sourceExcerpts.hidden = citations.hidden;
+        sourceExcerpts.open = false;
         result.hidden = false;
       } catch (error) {
         errorMessage.textContent = error.message;

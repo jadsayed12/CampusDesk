@@ -47,10 +47,11 @@ def index_pdf(connection, key: str, path: Path, title: str, department: str | No
             )
 
 
-def find_collection_page(
+def find_collection_pages(
     database_url: str, question: str,
     documents: list[tuple[Path, str | None, str, str | None]],
-) -> GuidePage | None:
+    limit: int,
+) -> list[GuidePage]:
     source_ids = {}
     with psycopg.connect(database_url, autocommit=True, connect_timeout=4) as connection:
         for path, document_id, title, department in documents:
@@ -59,19 +60,19 @@ def find_collection_page(
             source_ids[key] = document_id
 
         if not source_ids:
-            return None
+            return []
         query_vector, = embed([question])
-        row = connection.execute(
+        rows = connection.execute(
             """
             SELECT d.id, d.filename, p.page_number, p.page_text
             FROM document_pages p JOIN documents d ON d.id = p.document_id
             WHERE d.id = ANY(%s)
             ORDER BY p.embedding <=> %s::vector, d.filename, p.page_number, d.id
-            LIMIT 1
+            LIMIT %s
             """,
-            (list(source_ids), json.dumps(query_vector)),
-        ).fetchone()
-    if row is None:
-        return None
-    key, filename, number, page_text = row
-    return GuidePage(filename, number, page_text, source_ids[key])
+            (list(source_ids), json.dumps(query_vector), limit),
+        ).fetchall()
+    return [
+        GuidePage(filename, number, page_text, source_ids[key])
+        for key, filename, number, page_text in rows
+    ]

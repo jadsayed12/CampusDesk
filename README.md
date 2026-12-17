@@ -24,7 +24,7 @@ With both Ollama models installed, run:
 .\.venv\Scripts\python.exe .\app.py
 ```
 
-Open [CampusDesk on your laptop](http://127.0.0.1:8000/). Try the password or transcript example, then click **Ask CampusDesk**. The page sends your question to the local FastAPI endpoint, which uses semantic search and Qwen. Open the linked PDF page or expand **Text sent to Qwen** to inspect the source. Press Ctrl+C in the terminal to stop the server.
+Open [CampusDesk on your laptop](http://127.0.0.1:8000/). Try asking where to reset your campus password and how to request an official transcript. The local FastAPI endpoint retrieves up to four pages using semantic search and asks Qwen to answer using the supplied text. Each citation links to its PDF page. Expand **Read cited excerpts** to inspect the evidence. Press Ctrl+C in the terminal to stop the server.
 
 ### Choose a PDF
 
