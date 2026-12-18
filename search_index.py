@@ -14,12 +14,20 @@ def embed(texts: list[str]) -> list[list[float]]:
     return ollama_request("embed", {"model": EMBEDDING_MODEL, "input": texts})["embeddings"]
 
 
+def document_key(path: Path, document_id: str | None) -> str:
+    return document_id or f"sample:{path.name}"
+
+
+def document_revision(path: Path, title: str, department: str | None) -> str:
+    stat = path.stat()
+    return json.dumps([stat.st_mtime_ns, stat.st_size, title, department, EMBEDDING_MODEL])
+
+
 def index_pdf(connection, key: str, path: Path, title: str, department: str | None) -> None:
     with connection.transaction():
         # Concurrent requests for the same document wait for the first index build.
         connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (key,))
-        stat = path.stat()
-        revision = json.dumps([stat.st_mtime_ns, stat.st_size, title, department])
+        revision = document_revision(path, title, department)
         cached = connection.execute(
             "SELECT revision, embedding_model FROM documents WHERE id = %s", (key,),
         ).fetchone()
@@ -27,7 +35,9 @@ def index_pdf(connection, key: str, path: Path, title: str, department: str | No
             return
 
         pages = extract_pages(PdfReader(path), path.name)
-        vectors = embed([page.text for page in pages]) if pages else []
+        if not pages:
+            raise ValueError("The PDF has no readable text.")
+        vectors = embed([page.text for page in pages])
         connection.execute(
             """
             INSERT INTO documents (id, filename, title, department, metadata, embedding_model, revision)
@@ -52,21 +62,17 @@ def find_collection_pages(
     documents: list[tuple[Path, str | None, str, str | None]],
     limit: int,
 ) -> list[GuidePage]:
-    source_ids = {}
+    source_ids = {document_key(path, document_id): document_id for path, document_id, _, _ in documents}
+    if not source_ids:
+        return []
     with psycopg.connect(database_url, autocommit=True, connect_timeout=4) as connection:
-        for path, document_id, title, department in documents:
-            key = document_id or f"sample:{path.name}"
-            index_pdf(connection, key, path, title, department)
-            source_ids[key] = document_id
-
-        if not source_ids:
-            return []
         query_vector, = embed([question])
         rows = connection.execute(
             """
             SELECT d.id, d.filename, p.page_number, p.page_text
             FROM document_pages p JOIN documents d ON d.id = p.document_id
-            WHERE d.id = ANY(%s)
+            JOIN indexing_jobs j ON j.document_id = d.id AND j.revision = d.revision
+            WHERE d.id = ANY(%s) AND j.status = 'ready'
             ORDER BY p.embedding <=> %s::vector, d.filename, p.page_number, d.id
             LIMIT %s
             """,

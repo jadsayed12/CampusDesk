@@ -19,7 +19,8 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from read_pdf import INSUFFICIENT, MODEL, GuidePage, extract_pages, ollama_request, rank_semantic
-from search_index import find_collection_pages
+from search_index import document_key, find_collection_pages
+from index_worker import job_statuses, queue_documents
 
 
 ROOT = Path(__file__).resolve().parent
@@ -79,6 +80,12 @@ def remove_single_uploads() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     remove_single_uploads()
+    database_url = getenv("CAMPUSDESK_DATABASE_URL")
+    if database_url:
+        await run_in_threadpool(queue_documents, database_url, [
+            (path, document_id, meta.title, meta.department)
+            for path, document_id, meta in collection("admin")
+        ])
     passwords.update({username: token_urlsafe(12) for username in ACCOUNTS})
     print("CampusDesk local demo accounts (passwords reset on each restart):", flush=True)
     for username, password in passwords.items():
@@ -141,11 +148,22 @@ def source_url(filename: str, document_id: str | None) -> str:
 def list_collection(request: Request):
     username = sessions.get(request.cookies.get(COOKIE))
     role, department = ACCOUNTS.get(username, ("guest", None))
+    documents = list(collection(username))
+    database_url = getenv("CAMPUSDESK_DATABASE_URL")
+    statuses = {}
+    if database_url:
+        try:
+            statuses = job_statuses(database_url, [document_key(path, key) for path, key, _ in documents])
+        except psycopg.Error as error:
+            raise HTTPException(503, "The indexing database is unavailable.") from error
     return {
         "username": username, "role": role, "department": department,
         "documents": [
-            {**meta.model_dump(), "filename": path.name, "url": source_url(path.name, document_id)}
-            for path, document_id, meta in collection(username)
+            {
+                **meta.model_dump(), "filename": path.name, "url": source_url(path.name, document_id),
+                "index_status": statuses.get(document_key(path, document_id), "queued") if database_url else None,
+            }
+            for path, document_id, meta in documents
         ],
     }
 
@@ -220,7 +238,18 @@ async def upload_pdf(
         response.set_cookie(COOKIE, response_token, httponly=True, samesite="strict")
         return result
     storage = "catalog" if scope == "collection" else "single"
-    return await run_in_threadpool(save_pdf, data, f"{filename}.pdf", storage, metadata, token)
+    result = await run_in_threadpool(save_pdf, data, f"{filename}.pdf", storage, metadata, token)
+    database_url = getenv("CAMPUSDESK_DATABASE_URL")
+    if scope == "collection" and database_url:
+        document_id = result["document_id"]
+        path = UPLOADS / storage / document_id / result["filename"]
+        try:
+            await run_in_threadpool(queue_documents, database_url, [
+                (path, document_id, metadata.title, metadata.department),
+            ])
+        except psycopg.Error as error:
+            raise HTTPException(503, "PDF saved. Restart CampusDesk once PostgreSQL is back to queue indexing.") from error
+    return result
 
 
 def single_pdf(document_id: UUID, token: str | None) -> Path:
@@ -236,6 +265,36 @@ class CitedAnswer(BaseModel):
     source_ids: list[int]
 
 
+class SearchPlan(BaseModel):
+    topics: list[str] = Field(min_length=1, max_length=4)
+
+
+def search_topics(question: str) -> list[str]:
+    if not re.search(r"\band\b|\?\s*\S", question, flags=re.IGNORECASE):
+        return [question]
+
+    result = ollama_request("generate", {
+        "model": MODEL,
+        "system": (
+            "Rewrite the input into short, standalone search questions in a JSON topics array. "
+            "Do not answer the questions or invent details. Split only different subjects. "
+            "Keep all requests about one subject together, including time, place, and a booking reference. "
+            "Resolve phrases such as 'the booking reference' by repeating the subject they refer to. "
+            "Preserve requests to compare subjects as a single question. "
+            "Example input: When and where is the art class, and what's the booking reference? "
+            "And what are the bus hours and cafeteria rules? "
+            'Example output: {"topics":["When and where is the art class, and what is its booking reference?",'
+            '"What are the bus hours?","What are the cafeteria rules?"]}.'
+        ),
+        "prompt": question,
+        "format": SearchPlan.model_json_schema(),
+        "stream": False,
+        "options": {"temperature": 0},
+    })
+    plan = SearchPlan.model_validate_json(result["response"], strict=True)
+    return [topic.strip() for topic in plan.topics if topic.strip()] or [question]
+
+
 def answer_from_pages(question: str, pages: list[GuidePage]) -> tuple[str, list[GuidePage]]:
     excerpts = "\n\n".join(
         f"Source {number} ({page.source}):\n{page.text[:2500]}"
@@ -245,6 +304,7 @@ def answer_from_pages(question: str, pages: list[GuidePage]) -> tuple[str, list[
         "model": MODEL,
         "system": (
             "Use the numbered sources only as evidence. Answer each part of the question briefly. "
+            "Leave out facts that do not directly answer the question. "
             "Look across the sources for each part. If a part is unsupported, say so. "
             "Return JSON with answer and source_ids. Include each source number that supports a fact in the answer. "
             f"If none of the sources answer the question, say '{INSUFFICIENT}' and use an empty source_ids list."
@@ -271,13 +331,14 @@ def ask(body: Question, request: Request):
 
     token = request.cookies.get(COOKIE)
     try:
+        topics = search_topics(question)
+        page_limit = ANSWER_PAGE_LIMIT if len(topics) == 1 else 2
         database_url = getenv("CAMPUSDESK_DATABASE_URL")
         if body.document_id is None and database_url:
             documents = [
                 (path, document_id, meta.title, meta.department)
                 for path, document_id, meta in collection(sessions.get(token))
             ]
-            matches = find_collection_pages(database_url, question, documents, ANSWER_PAGE_LIMIT)
         else:
             if body.document_id is not None:
                 path = single_pdf(body.document_id, token)
@@ -288,10 +349,22 @@ def ask(body: Question, request: Request):
                 page for path, key in sources
                 for page in extract_pages(PdfReader(path), path.name, key)
             ]
-            matches = [page for _, page in rank_semantic(question, pages)[:ANSWER_PAGE_LIMIT]] if pages else []
-        if not matches:
-            raise HTTPException(503, "No readable campus guides are available.")
-        answer, cited_pages = answer_from_pages(question, matches)
+
+        answers = []
+        cited_pages = {}
+        for topic in topics:
+            if body.document_id is None and database_url:
+                matches = find_collection_pages(database_url, topic, documents, page_limit)
+            else:
+                matches = [page for _, page in rank_semantic(topic, pages)[:page_limit]] if pages else []
+            if not matches:
+                raise HTTPException(503, "No searchable pages are ready. Check the Collection panel.")
+            answer, citations = answer_from_pages(topic, matches)
+            if len(topics) > 1 and not citations:
+                answer = f"{topic.strip()}\n{answer}"
+            answers.append(answer)
+            for page in citations:
+                cited_pages[(page.document_id, page.filename, page.number)] = page
     except psycopg.Error as error:
         raise HTTPException(503, "Check that the CampusDesk database is running and its schema is installed.") from error
     except HTTPError as error:
@@ -304,13 +377,13 @@ def ask(body: Question, request: Request):
         raise HTTPException(502, "Ollama returned an invalid answer or source list. Try again.") from error
 
     return {
-        "answer": answer,
+        "answer": "\n\n".join(answers),
         "sources": [{
             "filename": page.filename,
             "page": page.number,
             "excerpt": page.text[:2500],
             "url": source_url(page.filename, page.document_id),
-        } for page in cited_pages],
+        } for page in cited_pages.values()],
     }
 
 

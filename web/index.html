@@ -187,8 +187,10 @@
     const signOut = document.querySelector("#sign-out");
     const collectionError = document.querySelector("#collection-error");
     let selectedDocument = null;
+    let collectionTimer;
 
     async function refreshCollection() {
+      clearTimeout(collectionTimer);
       try {
         const response = await fetch("/collection");
         if (!response.ok) throw new Error("The collection could not be loaded.");
@@ -215,10 +217,17 @@
           const metadata = document.createElement("small");
           const access = { engineering: "Engineering only", medicine: "Medicine only" };
           metadata.textContent = " · " + (access[documentInfo.department] || "Everyone");
+          if (documentInfo.index_status) {
+            const label = { queued: "Queued", processing: "Processing", ready: "Ready", failed: "Failed" };
+            metadata.textContent += " · " + label[documentInfo.index_status];
+          }
           item.append(link, metadata);
           list.append(item);
         }
         collectionError.hidden = true;
+        if (data.documents.some((item) => ["queued", "processing"].includes(item.index_status))) {
+          collectionTimer = setTimeout(refreshCollection, 1500);
+        }
       } catch (error) {
         collectionError.textContent = error.message;
         collectionError.hidden = false;

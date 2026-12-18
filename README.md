@@ -26,6 +26,8 @@ With both Ollama models installed, run:
 
 Open [CampusDesk on your laptop](http://127.0.0.1:8000/). Try asking where to reset your campus password and how to request an official transcript. The local FastAPI endpoint retrieves up to four pages using semantic search and asks Qwen to answer using the supplied text. Each citation links to its PDF page. Expand **Read cited excerpts** to inspect the evidence. Press Ctrl+C in the terminal to stop the server.
 
+For compound questions, Qwen proposes up to four standalone search questions. CampusDesk searches each one and combines the answers and citations. This helps carry the subject across a follow-up such as “what’s the booking reference?”
+
 ### Choose a PDF
 
 Choose a text-based PDF of up to 10 MB and 50 pages, then select how to use it:
@@ -59,7 +61,14 @@ $env:CAMPUSDESK_DATABASE_URL = "postgresql://campusdesk:campusdesk-local@127.0.0
 .\.venv\Scripts\python.exe .\app.py
 ```
 
-The first collection search indexes the PDFs your account can access. Later searches reuse the saved page embeddings and embed only the question. Uploads become indexed on the first permitted search. Single-use PDF searches still run directly and stay out of PostgreSQL. Without the environment variable, the browser app also searches collection PDFs directly.
+Leave the app running. Open a second PowerShell terminal in the repository folder and start the indexing worker:
+
+```powershell
+$env:CAMPUSDESK_DATABASE_URL = "postgresql://campusdesk:campusdesk-local@127.0.0.1:5433/campusdesk"
+.\.venv\Scripts\python.exe .\index_worker.py
+```
+
+The app queues existing guides on startup and queues new collection PDFs on upload. The Collection panel shows **Queued**, **Processing**, **Ready**, or **Failed**. The worker logs why a job failed. A worker interrupted mid-job can reclaim it after five minutes. Search ranks only ready documents the current account can access. Single-use PDF searches still run directly and stay out of PostgreSQL. Without the environment variable, the browser app also searches collection PDFs directly.
 
 ## Compare search methods
 

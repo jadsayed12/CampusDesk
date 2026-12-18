@@ -22,4 +22,15 @@ CREATE TABLE IF NOT EXISTS document_pages (
 
 ALTER TABLE documents ADD COLUMN IF NOT EXISTS revision text;
 
+CREATE TABLE IF NOT EXISTS indexing_jobs (
+    document_id text PRIMARY KEY,
+    file_path text NOT NULL,
+    title text NOT NULL,
+    department text CHECK (department IN ('engineering', 'medicine')),
+    revision text NOT NULL,
+    status text NOT NULL CHECK (status IN ('queued', 'processing', 'ready', 'failed')),
+    claimed_at timestamptz,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
 COMMIT;
