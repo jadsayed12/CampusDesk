@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 class DocumentMetadata(BaseModel):
     title: str = Field(max_length=120)
     department: Literal["engineering", "medicine"] | None = None
+    course_departments: list[Literal["engineering", "medicine"]] = Field(default_factory=list)
 
 
 class Login(BaseModel):

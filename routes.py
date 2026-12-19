@@ -1,3 +1,4 @@
+from html import escape
 from os import getenv
 from secrets import token_urlsafe
 from typing import Literal
@@ -6,16 +7,20 @@ from uuid import UUID
 
 import psycopg
 from fastapi import APIRouter, HTTPException, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from starlette.concurrency import run_in_threadpool
 
+from course_catalog import read_source
 from index_worker import job_statuses, queue_documents
 from schemas import DocumentMetadata, Login, Question
 from search_index import document_key
 from services import documents as documents_service
 from services.accounts import ACCOUNTS, COOKIE, credentials_match, register_session, sessions
 from services.answers import NoSearchablePages, build_answer
-from services.documents import ROOT, MAX_UPLOAD_BYTES, clean_pdf_filename, collection, save_pdf, single_pdf
+from services.documents import (
+    ROOT, MAX_UPLOAD_BYTES, clean_upload_filename, collection, department_visible,
+    save_course_catalog, save_pdf, single_pdf,
+)
 
 
 router = APIRouter()
@@ -42,9 +47,10 @@ def sign_out(request: Request, response: Response):
     return {"username": None}
 
 
-def source_url(request: Request, filename: str, document_id: str | None) -> str:
+def source_url(request: Request, filename: str, document_id: str | None, row: int | None = None) -> str:
     if document_id:
-        return str(request.app.url_path_for("uploaded_guide", document_id=document_id))
+        path = str(request.app.url_path_for("uploaded_guide", document_id=document_id))
+        return f"{path}?row={row}" if row is not None else path
     return str(request.app.url_path_for("guide", filename=filename))
 
 
@@ -64,7 +70,8 @@ def list_collection(request: Request):
         "username": username, "role": role, "department": department,
         "documents": [
             {
-                **meta.model_dump(), "filename": path.name, "url": source_url(request, path.name, document_id),
+                **meta.model_dump(exclude={"course_departments"}), "filename": path.name,
+                "kind": path.suffix[1:], "url": source_url(request, path.name, document_id),
                 "index_status": statuses.get(document_key(path, document_id), "queued") if database_url else None,
             }
             for path, document_id, meta in documents
@@ -78,7 +85,7 @@ def home():
 
 
 @router.post("/uploads", status_code=201)
-async def upload_pdf(
+async def upload_document(
     request: Request, response: Response, filename: str, scope: Literal["collection", "single"],
     title: str = "", department: Literal["engineering", "medicine"] | None = None,
 ):
@@ -86,15 +93,19 @@ async def upload_pdf(
     if scope == "collection":
         if sessions.get(token) != "admin":
             raise HTTPException(403, "Sign in as admin to add a document to the collection.")
-    metadata = DocumentMetadata(title=title.strip()[:120] or filename[:120], department=department)
-    if request.headers.get("content-type") != "application/pdf" or not filename.lower().endswith(".pdf"):
-        raise HTTPException(415, "Choose a PDF file.")
-    filename = clean_pdf_filename(filename)
+    is_csv = filename.lower().endswith(".csv")
+    if is_csv and scope == "single":
+        raise HTTPException(415, "Add CSV course catalogs to the collection.")
+    media_type = "text/csv" if is_csv else "application/pdf"
+    if request.headers.get("content-type") != media_type or not filename.lower().endswith((".pdf", ".csv")):
+        raise HTTPException(415, "Choose a PDF or CSV file.")
+    metadata = DocumentMetadata(title=title.strip()[:120] or filename[:120], department=None if is_csv else department)
+    filename = clean_upload_filename(filename)
 
     data = bytearray()
     async for chunk in request.stream():
         if len(data) + len(chunk) > MAX_UPLOAD_BYTES:
-            raise HTTPException(413, "Choose a PDF that is 10 MB or smaller.")
+            raise HTTPException(413, "Choose a file that is 10 MB or smaller.")
         data.extend(chunk)
     if scope == "single" and token not in sessions:
         response_token = token_urlsafe(32)
@@ -102,7 +113,10 @@ async def upload_pdf(
         new_session(response, None, response_token)
         return result
     storage = "catalog" if scope == "collection" else "single"
-    result = await run_in_threadpool(save_pdf, data, filename, storage, metadata, token)
+    if is_csv:
+        result = await run_in_threadpool(save_course_catalog, data, filename, metadata)
+    else:
+        result = await run_in_threadpool(save_pdf, data, filename, storage, metadata, token)
     database_url = getenv("CAMPUSDESK_DATABASE_URL")
     if scope == "collection" and database_url:
         document_id = result["document_id"]
@@ -112,7 +126,7 @@ async def upload_pdf(
                 (path, document_id, metadata.title, metadata.department),
             ])
         except psycopg.Error as error:
-            raise HTTPException(503, "PDF saved. Restart CampusDesk once PostgreSQL is back to queue indexing.") from error
+            raise HTTPException(503, "File saved. Restart CampusDesk once PostgreSQL is back to queue indexing.") from error
     return result
 
 
@@ -142,20 +156,38 @@ def ask(body: Question, request: Request):
         "answer": answer,
         "sources": [{
             "filename": page.filename,
+            "kind": "csv" if page.filename.endswith(".csv") else "pdf",
             "page": page.number,
             "excerpt": page.text[:2500],
-            "url": source_url(request, page.filename, page.document_id),
+            "url": source_url(request, page.filename, page.document_id,
+                              row=page.number if page.filename.endswith(".csv") else None),
         } for page in cited_pages],
     }
 
 
 @router.get("/uploaded-guides/{document_id}")
-def uploaded_guide(document_id: UUID, request: Request):
+def uploaded_guide(document_id: UUID, request: Request, row: int | None = None):
     token = request.cookies.get(COOKIE)
-    path = next((path for path, key, _ in collection(sessions.get(token)) if key == str(document_id)), None)
-    if path is None:
-        path = single_pdf(document_id, token)
-    return FileResponse(path, media_type="application/pdf")
+    username = sessions.get(token)
+    for path, key, metadata in collection(username):
+        if key != str(document_id):
+            continue
+        if path.suffix == ".pdf":
+            return FileResponse(path, media_type="application/pdf")
+        records = [
+            record for record in read_source(path, key)
+            if (row is None or record.number == row) and department_visible(record.department, username)
+        ]
+        if not records:
+            break
+        title = escape(metadata.title)
+        entries = "".join(f"<li><h2>Row {record.number}</h2><pre>{escape(record.text)}</pre></li>" for record in records)
+        return HTMLResponse(
+            f'<!doctype html><html lang="en"><meta charset="utf-8"><title>{title}</title>'
+            f"<main><h1>{title}</h1><ul>{entries}</ul></main></html>",
+            headers={"Cache-Control": "private, no-store"},
+        )
+    return FileResponse(single_pdf(document_id, token), media_type="application/pdf")
 
 
 @router.get("/guides/{filename}")

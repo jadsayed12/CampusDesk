@@ -25,10 +25,12 @@ class GuidePage:
     number: int
     text: str
     document_id: str | None = None
+    department: str | None = None
 
     @property
     def source(self) -> str:
-        return f"{self.filename}, page {self.number}"
+        location = "row" if self.filename.endswith(".csv") else "page"
+        return f"{self.filename}, {location} {self.number}"
 
 
 def keywords(text: str) -> set[str]:

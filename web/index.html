@@ -136,12 +136,12 @@
         <p id="collection-error" role="alert" hidden></p>
         <ul id="collection-list"></ul>
       </details>
-      <section class="uploads card" aria-label="PDF selection">
+      <section class="uploads card" aria-label="File upload">
         <fieldset id="upload-controls">
-          <legend>Upload a PDF</legend>
-          <input id="pdf" type="file" accept=".pdf,application/pdf" aria-label="Choose a PDF">
+          <legend>Upload a PDF or course catalog</legend>
+          <input id="document-file" type="file" accept=".pdf,.csv,application/pdf,text/csv" aria-label="Choose a PDF or CSV">
           <div id="upload-choices" hidden>
-            <p>Where should CampusDesk search?</p>
+            <p id="upload-description">Where should CampusDesk search?</p>
             <button class="button" type="button" data-scope="single">Ask about this PDF only</button>
             <p id="collection-upload-hint">Sign in as admin to add to campus guides.</p>
             <div id="document-metadata" hidden>
@@ -175,7 +175,7 @@
     const sourceList = document.querySelector("#source-list");
     const sourceExcerpts = document.querySelector("#source-excerpts");
     const excerpts = document.querySelector("#excerpts");
-    const pdfInput = document.querySelector("#pdf");
+    const fileInput = document.querySelector("#document-file");
     const uploadControls = document.querySelector("#upload-controls");
     const uploadChoices = document.querySelector("#upload-choices");
     const uploadError = document.querySelector("#upload-error");
@@ -216,7 +216,9 @@
           link.textContent = documentInfo.title;
           const metadata = document.createElement("small");
           const access = { engineering: "Engineering only", medicine: "Medicine only" };
-          metadata.textContent = " · " + (access[documentInfo.department] || "Everyone");
+          metadata.textContent = " · " + (documentInfo.kind === "csv"
+            ? "Course catalog · Department access"
+            : (access[documentInfo.department] || "Everyone"));
           if (documentInfo.index_status) {
             const label = { queued: "Queued", processing: "Processing", ready: "Ready", failed: "Failed" };
             metadata.textContent += " · " + label[documentInfo.index_status];
@@ -258,8 +260,14 @@
     signOut.addEventListener("click", () => changeSession("/sign-out", {}));
     refreshCollection();
 
-    pdfInput.addEventListener("change", () => {
-      uploadChoices.hidden = !pdfInput.files.length;
+    fileInput.addEventListener("change", () => {
+      const csv = fileInput.files[0]?.name.toLowerCase().endsWith(".csv");
+      uploadChoices.hidden = !fileInput.files.length;
+      uploadChoices.querySelector('[data-scope="single"]').hidden = !!csv;
+      document.querySelector("#document-department").closest("label").hidden = !!csv;
+      document.querySelector("#upload-description").textContent = csv
+        ? "Each course is visible to its department and admins."
+        : "Where should CampusDesk search?";
       uploadError.hidden = true;
     });
 
@@ -273,8 +281,9 @@
 
     for (const button of uploadChoices.querySelectorAll("button")) {
       button.addEventListener("click", async () => {
-        const file = pdfInput.files[0];
+        const file = fileInput.files[0];
         if (!file) return;
+        const csv = file.name.toLowerCase().endsWith(".csv");
         const scope = button.dataset.scope;
         uploadError.hidden = true;
         uploadControls.disabled = true;
@@ -284,23 +293,23 @@
           if (scope === "collection") {
             params.set("title", document.querySelector("#document-title").value);
             const department = document.querySelector("#document-department").value;
-            if (department) params.set("department", department);
+            if (department && !csv) params.set("department", department);
           }
           const response = await fetch("/uploads?" + params, {
             method: "POST",
-            headers: { "Content-Type": "application/pdf" },
+            headers: { "Content-Type": csv ? "text/csv" : "application/pdf" },
             body: file
           });
           const data = await response.json();
           if (!response.ok) {
-            throw new Error(typeof data.detail === "string" ? data.detail : "The PDF could not be saved.");
+            throw new Error(typeof data.detail === "string" ? data.detail : "The file could not be saved.");
           }
           selectedDocument = scope === "single" ? data.document_id : null;
           scopeMessage.textContent = selectedDocument
             ? "Searching only " + data.filename + "."
             : data.filename + " added. Searching all accessible campus guides.";
           resetScope.hidden = !selectedDocument;
-          pdfInput.value = "";
+          fileInput.value = "";
           uploadChoices.hidden = true;
           result.hidden = true;
           if (scope === "collection") {
@@ -356,11 +365,12 @@
         sourceList.replaceChildren();
         excerpts.replaceChildren();
         for (const source of data.sources) {
-          const label = source.filename + ", page " + source.page;
+          const csv = source.kind === "csv";
+          const label = source.filename + (csv ? ", row " : ", page ") + source.page;
           const item = document.createElement("li");
           const link = document.createElement("a");
           link.textContent = label;
-          link.href = source.url + "#page=" + source.page;
+          link.href = csv ? source.url : source.url + "#page=" + source.page;
           link.target = "_blank";
           link.rel = "noopener";
           item.append(link);

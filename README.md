@@ -1,6 +1,6 @@
 # CampusDesk
 
-CampusDesk is a local university document assistant. Its browser app searches the PDFs each account can access and uses Qwen to answer with clickable page citations. The terminal demo compares keyword, semantic, and hybrid search on six fictional guides.
+CampusDesk is a local university document assistant. Its browser app searches the PDF guides and course records each account can access and uses Qwen to answer with clickable citations. The terminal demo compares keyword, semantic, and hybrid search on six fictional guides.
 
 ## Project layout
 
@@ -8,7 +8,8 @@ CampusDesk is a local university document assistant. Its browser app searches th
 - `routes.py` receives browser requests and returns JSON responses or files.
 - `schemas.py` defines the fields accepted by the API and the structured replies expected from Ollama.
 - `services/` holds account sessions, document storage and permissions, and the answer workflow.
-- `db/schema.sql`, `search_index.py`, and `index_worker.py` define the database tables, query the saved index, and process queued PDFs.
+- `course_catalog.py` validates CSV catalogs and turns course rows into searchable passages.
+- `db/schema.sql`, `search_index.py`, and `index_worker.py` define the database tables, query the saved index, and process queued collection files.
 - `web/index.html` is the browser interface. `read_pdf.py` remains the terminal demo and provides shared PDF and search helpers.
 
 ## Run on Windows
@@ -46,6 +47,14 @@ Choose a text-based PDF of up to 10 MB and 50 pages, then select how to use it:
 
 Both choices store the file on your laptop in the Git-ignored `uploads/` folder. Stopping the CampusDesk server with Ctrl+C deletes its single-file uploads. The next startup also clears files left after an unexpected shutdown. Collection uploads stay saved and searchable. Refreshing the browser switches to collection search without deleting the single-file uploads.
 
+### Import a CSV course catalog
+
+Sign in as `admin`, select [the fictional sample catalog](examples/course-catalog.csv), and click **Add to campus guides**. A UTF-8 catalog must have the four headers `course_code`, `course_name`, `department`, and `prerequisite`. Use unique course codes, **Engineering** or **Medicine**, and `None` for a course with no prerequisite. A catalog can hold up to 100 courses.
+
+Each row becomes its own searchable passage. Engineering students can access Engineering rows, Medicine students can access Medicine rows, and admins can access every row. Guests can use public PDF guides. Course citations open the specific row in the browser.
+
+If you use PostgreSQL, rerun the schema command below after updating CampusDesk. Restart the app and worker, then wait for **Ready** before asking **What is the prerequisite for ENG-204?** As Engineering, expect **ENG-102 (Statics)** with a link to row 2. The same row link returns 404 as Medicine.
+
 ### Collection and demo accounts
 
 The Collection panel lists the PDFs the current browser account can search and links to each file. Guests and all accounts can open public guides. Engineering and medicine students can also open documents restricted to their department. The admin can see all collection documents and add new ones. Collection uploads and their metadata are saved in `uploads/catalog/`. Single-use PDFs are kept in `uploads/single/` and scoped to the browser session that uploaded them.
@@ -77,7 +86,7 @@ $env:CAMPUSDESK_DATABASE_URL = "postgresql://campusdesk:campusdesk-local@127.0.0
 .\.venv\Scripts\python.exe .\index_worker.py
 ```
 
-The app queues existing guides on startup and queues new collection PDFs on upload. The Collection panel shows **Queued**, **Processing**, **Ready**, or **Failed**. The worker logs why a job failed. A worker interrupted mid-job can reclaim it after five minutes. Search ranks only ready documents the current account can access. Single-use PDF searches still run directly and stay out of PostgreSQL. Without the environment variable, the browser app also searches collection PDFs directly.
+The app queues existing guides on startup and queues new PDFs and CSV catalogs on upload. The Collection panel shows **Queued**, **Processing**, **Ready**, or **Failed**. The worker logs why a job failed. A worker interrupted mid-job can reclaim it after five minutes. Search ranks only ready passages the current account can access. Single-use PDF searches still run directly and stay out of PostgreSQL. Without the environment variable, the browser app searches collection files directly.
 
 ## Compare search methods
 

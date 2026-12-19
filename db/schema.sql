@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS document_pages (
 );
 
 ALTER TABLE documents ADD COLUMN IF NOT EXISTS revision text;
+ALTER TABLE document_pages ADD COLUMN IF NOT EXISTS department text
+    CHECK (department IN ('engineering', 'medicine'));
 
 CREATE TABLE IF NOT EXISTS indexing_jobs (
     document_id text PRIMARY KEY,

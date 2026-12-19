@@ -1,4 +1,4 @@
-"""Queue collection PDFs and run their indexing jobs in a separate process."""
+"""Queue collection documents and run their indexing jobs in a separate process."""
 
 import logging
 from os import getenv
@@ -7,7 +7,7 @@ from time import sleep
 
 import psycopg
 
-from search_index import document_key, document_revision, index_pdf
+from search_index import document_key, document_revision, index_document
 
 
 def queue_documents(database_url: str, documents) -> None:
@@ -63,9 +63,9 @@ def process_next(connection) -> bool:
             if current is None:
                 return True
             path = Path(file_path)
-            index_pdf(connection, key, path, title, department)
+            index_document(connection, key, path, title, department)
             if document_revision(path, title, department) != revision:
-                raise ValueError("The PDF changed after the job was queued.")
+                raise ValueError("The document changed after the job was queued.")
             connection.execute(
                 """UPDATE indexing_jobs SET status = 'ready', claimed_at = NULL, updated_at = now()
                    WHERE document_id = %s AND claimed_at = %s""",

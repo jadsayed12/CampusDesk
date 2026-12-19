@@ -1,0 +1,5 @@
+course_code,course_name,department,prerequisite
+ENG-204,Applied Mechanics,Engineering,ENG-102 (Statics)
+MED-210,Clinical Foundations,Medicine,MED-101 (Human Biology)
+ENG-310,Structural Design,Engineering,ENG-204 (Applied Mechanics)
+MED-305,Community Health,Medicine,None

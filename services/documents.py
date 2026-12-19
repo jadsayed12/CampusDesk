@@ -1,3 +1,4 @@
+import csv
 import re
 from collections.abc import Iterator
 from io import BytesIO
@@ -8,6 +9,7 @@ from pydantic import ValidationError
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
+from course_catalog import course_rows
 from read_pdf import extract_pages
 from schemas import DocumentMetadata
 from services.accounts import ACCOUNTS, sessions
@@ -30,17 +32,27 @@ def metadata_path(path: Path) -> Path:
 
 
 def visible(meta: DocumentMetadata, username: str | None) -> bool:
-    role, department = ACCOUNTS.get(username, ("guest", None))
-    return meta.department is None or role == "admin" or department == meta.department
+    if meta.course_departments:
+        return any(department_visible(department, username) for department in meta.course_departments)
+    return department_visible(meta.department, username)
+
+
+def department_visible(department: str | None, username: str | None) -> bool:
+    role, account_department = ACCOUNTS.get(username, ("guest", None))
+    return department is None or role == "admin" or account_department == department
 
 
 def collection(username: str | None) -> Iterator[tuple[Path, str | None, DocumentMetadata]]:
     for path in sorted(ROOT.glob("*.pdf")):
         yield path, None, DocumentMetadata(title=path.stem.replace("-", " ").title())
-    for path in sorted((UPLOADS / "catalog").glob("*/*.pdf")):
+    for path in sorted((UPLOADS / "catalog").glob("*/*")):
+        if path.suffix not in {".pdf", ".csv"} or not path.is_file():
+            continue
         try:
             meta = DocumentMetadata.model_validate_json(metadata_path(path).read_bytes())
         except (OSError, ValidationError):
+            continue
+        if path.suffix == ".csv" and not meta.course_departments:
             continue
         if visible(meta, username):
             yield path, path.parent.name, meta
@@ -70,13 +82,14 @@ def indexed_documents(username: str | None) -> list[tuple[Path, str | None, str,
     ]
 
 
-def clean_pdf_filename(filename: str) -> str:
+def clean_upload_filename(filename: str) -> str:
+    extension = filename[-4:].lower()
     filename = re.sub(r"[^\w.-]", "_", filename[:-4]).strip(".")[:100] or "document"
     # The generated directory prevents collisions. Prefix Windows device names too.
     reserved = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(10)), *(f"LPT{i}" for i in range(10))}
     if filename.split(".")[0].upper() in reserved:
         filename = f"document-{filename}"
-    return f"{filename}.pdf"
+    return filename + extension
 
 
 def save_pdf(data: bytearray, filename: str, scope: str, metadata: DocumentMetadata, token: str | None) -> dict:
@@ -94,6 +107,21 @@ def save_pdf(data: bytearray, filename: str, scope: str, metadata: DocumentMetad
     except (PdfReadError, ValueError, RecursionError) as error:
         raise DocumentError(422, "CampusDesk could not read this PDF.") from error
 
+    return save_upload(data, filename, scope, metadata, token)
+
+
+def save_course_catalog(data: bytearray, filename: str, metadata: DocumentMetadata) -> dict:
+    try:
+        rows = course_rows(data, filename)
+    except UnicodeDecodeError as error:
+        raise DocumentError(422, "Save the course catalog as a UTF-8 CSV.") from error
+    except (csv.Error, ValueError) as error:
+        raise DocumentError(422, str(error)) from error
+    metadata.course_departments = sorted({row.department for row in rows})
+    return save_upload(data, filename, "catalog", metadata, None)
+
+
+def save_upload(data: bytearray, filename: str, scope: str, metadata: DocumentMetadata, token: str | None) -> dict:
     document_id = str(uuid4())
     folder = UPLOADS / scope / document_id
     folder.mkdir(parents=True)
