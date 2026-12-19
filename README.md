@@ -1,6 +1,15 @@
 # CampusDesk
 
-CampusDesk is a local Python assistant for six fictional campus PDF guides. It offers keyword, semantic, and hybrid search and uses a local Qwen model to answer from the selected page. The script displays the source filename and page number.
+CampusDesk is a local university document assistant. Its browser app searches the PDFs each account can access and uses Qwen to answer with clickable page citations. The terminal demo compares keyword, semantic, and hybrid search on six fictional guides.
+
+## Project layout
+
+- `app.py` starts FastAPI, registers the routes, and handles startup and shutdown.
+- `routes.py` receives browser requests and returns JSON responses or files.
+- `schemas.py` defines the fields accepted by the API and the structured replies expected from Ollama.
+- `services/` holds account sessions, document storage and permissions, and the answer workflow.
+- `db/schema.sql`, `search_index.py`, and `index_worker.py` define the database tables, query the saved index, and process queued PDFs.
+- `web/index.html` is the browser interface. `read_pdf.py` remains the terminal demo and provides shared PDF and search helpers.
 
 ## Run on Windows
 
