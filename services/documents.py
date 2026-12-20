@@ -1,15 +1,20 @@
 import csv
+import json
+import logging
 import re
 from collections.abc import Iterator
 from io import BytesIO
 from pathlib import Path
 from uuid import UUID, uuid4
 
+import psycopg
 from pydantic import ValidationError
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
 from course_catalog import course_rows
+from index_worker import lock_collection_job
+from open_library import fetch_books
 from read_pdf import extract_pages
 from schemas import DocumentMetadata
 from services.accounts import ACCOUNTS, sessions
@@ -46,7 +51,7 @@ def collection(username: str | None) -> Iterator[tuple[Path, str | None, Documen
     for path in sorted(ROOT.glob("*.pdf")):
         yield path, None, DocumentMetadata(title=path.stem.replace("-", " ").title())
     for path in sorted((UPLOADS / "catalog").glob("*/*")):
-        if path.suffix not in {".pdf", ".csv"} or not path.is_file():
+        if path.name == "metadata.json" or path.suffix not in {".pdf", ".csv", ".json"} or not path.is_file():
             continue
         try:
             meta = DocumentMetadata.model_validate_json(metadata_path(path).read_bytes())
@@ -121,7 +126,49 @@ def save_course_catalog(data: bytearray, filename: str, metadata: DocumentMetada
     return save_upload(data, filename, "catalog", metadata, None)
 
 
-def save_upload(data: bytearray, filename: str, scope: str, metadata: DocumentMetadata, token: str | None) -> dict:
+def import_library_books(title: str) -> tuple[dict, DocumentMetadata]:
+    books = fetch_books(title)
+    metadata = DocumentMetadata(title=f"Open Library: {title}")
+    snapshot = json.dumps(books, ensure_ascii=False).encode("utf-8")
+    result = save_upload(snapshot, "open-library.json", "catalog", metadata, None)
+    return {**result, "count": len(books)}, metadata
+
+
+def delete_collection_document(document_id: UUID, database_url: str | None) -> None:
+    key = str(document_id)
+    folder = UPLOADS / "catalog" / key
+    metadata = folder / "metadata.json"
+    if folder.resolve() != folder or not metadata.is_file() or metadata.is_symlink():
+        raise DocumentError(404, "Collection item not found.")
+    try:
+        if database_url:
+            with psycopg.connect(database_url, connect_timeout=4) as connection:
+                connection.execute("SET LOCAL lock_timeout = '5s'")
+                lock_collection_job(connection, key)
+                connection.execute("DELETE FROM indexing_jobs WHERE document_id = %s", (key,))
+                connection.execute("DELETE FROM documents WHERE id = %s", (key,))
+                remove_collection_file(folder)
+        else:
+            remove_collection_file(folder)
+    except psycopg.Error as error:
+        raise DocumentError(503, "Deletion could not finish. Try again after PostgreSQL is available and indexing has finished.") from error
+    except OSError as error:
+        raise DocumentError(503, "Could not remove the file. Close any program using it and try again.") from error
+    try:
+        metadata.unlink(missing_ok=True)
+        if folder.is_dir() and not any(folder.iterdir()):
+            folder.rmdir()
+    except OSError:
+        logging.warning("Could not clean up metadata for deleted collection item %s", key, exc_info=True)
+
+
+def remove_collection_file(folder: Path) -> None:
+    for path in folder.glob("*"):
+        if path.name != "metadata.json" and path.suffix in {".pdf", ".csv", ".json"}:
+            path.unlink(missing_ok=True)
+
+
+def save_upload(data: bytes | bytearray, filename: str, scope: str, metadata: DocumentMetadata, token: str | None) -> dict:
     document_id = str(uuid4())
     folder = UPLOADS / scope / document_id
     folder.mkdir(parents=True)

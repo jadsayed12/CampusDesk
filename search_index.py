@@ -1,12 +1,12 @@
-"""Build and query the local PostgreSQL index for collection PDFs."""
+"""Build and query the local PostgreSQL index for collection files."""
 
 import json
 from pathlib import Path
 
 import psycopg
 from psycopg.types.json import Jsonb
-from course_catalog import read_source
 from read_pdf import EMBEDDING_MODEL, GuidePage, ollama_request
+from source_readers import read_source
 
 
 def embed(texts: list[str]) -> list[list[float]]:

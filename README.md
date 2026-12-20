@@ -1,6 +1,6 @@
 # CampusDesk
 
-CampusDesk is a local university document assistant. Its browser app searches the PDF guides and course records each account can access and uses Qwen to answer with clickable citations. The terminal demo compares keyword, semantic, and hybrid search on six fictional guides.
+CampusDesk is a local university document assistant. Its browser app searches PDF guides, course records, and imported Open Library book metadata and uses Qwen to answer with clickable citations. The terminal demo compares keyword, semantic, and hybrid search on six fictional guides.
 
 ## Project layout
 
@@ -9,6 +9,8 @@ CampusDesk is a local university document assistant. Its browser app searches th
 - `schemas.py` defines the fields accepted by the API and the structured replies expected from Ollama.
 - `services/` holds account sessions, document storage and permissions, and the answer workflow.
 - `course_catalog.py` validates CSV catalogs and turns course rows into searchable passages.
+- `open_library.py` fetches public book metadata and turns it into searchable book records.
+- `source_readers.py` selects a PDF, CSV, or Open Library reader for each saved file.
 - `db/schema.sql`, `search_index.py`, and `index_worker.py` define the database tables, query the saved index, and process queued collection files.
 - `web/index.html` is the browser interface. `read_pdf.py` remains the terminal demo and provides shared PDF and search helpers.
 
@@ -61,6 +63,18 @@ The Collection panel lists the PDFs the current browser account can search and l
 
 The server terminal prints a fresh password for each local demo account on startup (`admin`, `engineering`, and `medicine`). Use them to sign in through the Collection panel. Sessions reset when the server stops. To demonstrate permissions, upload a PDF as admin with **Engineering only**, then compare the list, search, and PDF link as each student. Access is checked server-side before ranking and again when opening a document.
 
+### Delete a collection item
+
+Sign in as `admin`, select **Delete** beside an uploaded PDF, CSV catalog, or Open Library import, and confirm. CampusDesk removes the saved file, its index entries, and its indexing job. Built-in sample guides stay available.
+
+### Import books from Open Library
+
+Sign in as `admin`, enter a title such as **Pride and Prejudice** under **Import from Open Library**, and click **Import books**. The [public Search API](https://openlibrary.org/dev/docs/api/search) requires no API key, subscription, or payment details. CampusDesk saves up to five results with a title, author, first publication year, and original record link. An internet connection is required for import. Questions use the saved snapshot, and everyone can search the imported book metadata.
+
+If using PostgreSQL, wait for **Ready** before asking **Who wrote Pride and Prejudice?** The citation opens the saved record, where you can follow the original Open Library link. Each successful import adds a snapshot to the collection.
+
+The import reports **404** for no matches, **429** when Open Library rate limits requests, **504** for a timeout, and **502** when Open Library is unavailable or returns invalid data. The app makes one request per import. For regular use, set `CAMPUSDESK_OPEN_LIBRARY_CONTACT` to your contact email in the app terminal to identify the requests, as described in the [Open Library API guidelines](https://openlibrary.org/developers/api).
+
 ## Local PostgreSQL setup
 
 With Docker Desktop running, start the database from the repository folder:
@@ -86,7 +100,7 @@ $env:CAMPUSDESK_DATABASE_URL = "postgresql://campusdesk:campusdesk-local@127.0.0
 .\.venv\Scripts\python.exe .\index_worker.py
 ```
 
-The app queues existing guides on startup and queues new PDFs and CSV catalogs on upload. The Collection panel shows **Queued**, **Processing**, **Ready**, or **Failed**. The worker logs why a job failed. A worker interrupted mid-job can reclaim it after five minutes. Search ranks only ready passages the current account can access. Single-use PDF searches still run directly and stay out of PostgreSQL. Without the environment variable, the browser app searches collection files directly.
+The app queues existing guides on startup and queues new PDFs, CSV catalogs, and book records when added. The Collection panel shows **Queued**, **Processing**, **Ready**, or **Failed**. The worker logs why a job failed. A worker interrupted mid-job can reclaim it after five minutes. Search ranks only ready passages the current account can access. Single-use PDF searches still run directly and stay out of PostgreSQL. Without the environment variable, the browser app searches collection files directly.
 
 ## Compare search methods
 

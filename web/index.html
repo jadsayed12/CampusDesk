@@ -161,6 +161,14 @@
           <p id="upload-error" role="alert" hidden></p>
         </fieldset>
       </section>
+      <form id="library-import" class="uploads card" hidden>
+        <fieldset>
+          <legend>Import from Open Library</legend>
+          <label>Book title <input name="title" required maxlength="100" placeholder="Pride and Prejudice"></label>
+          <button class="button" type="submit">Import books</button>
+          <p id="library-import-status" role="status" hidden></p>
+        </fieldset>
+      </form>
     </aside>
 
   </div>
@@ -186,6 +194,8 @@
     const loginError = document.querySelector("#login-error");
     const signOut = document.querySelector("#sign-out");
     const collectionError = document.querySelector("#collection-error");
+    const libraryImport = document.querySelector("#library-import");
+    const libraryStatus = document.querySelector("#library-import-status");
     let selectedDocument = null;
     let collectionTimer;
 
@@ -196,6 +206,7 @@
         if (!response.ok) throw new Error("The collection could not be loaded.");
         const data = await response.json();
         const admin = data.role === "admin";
+        libraryImport.hidden = !admin;
         loginPanel.hidden = !!data.username;
         signOut.hidden = !data.username;
         document.querySelector("#account-status").textContent = data.username
@@ -216,14 +227,23 @@
           link.textContent = documentInfo.title;
           const metadata = document.createElement("small");
           const access = { engineering: "Engineering only", medicine: "Medicine only" };
-          metadata.textContent = " · " + (documentInfo.kind === "csv"
-            ? "Course catalog · Department access"
-            : (access[documentInfo.department] || "Everyone"));
+          const accessLabel = access[documentInfo.department] || "Everyone";
+          const labels = { csv: "Course catalog · Department access", json: "Open Library · " + accessLabel };
+          metadata.textContent = " · " + (labels[documentInfo.kind] || accessLabel);
           if (documentInfo.index_status) {
             const label = { queued: "Queued", processing: "Processing", ready: "Ready", failed: "Failed" };
             metadata.textContent += " · " + label[documentInfo.index_status];
           }
           item.append(link, metadata);
+          if (admin && documentInfo.id) {
+            const remove = document.createElement("button");
+            remove.className = "button";
+            remove.type = "button";
+            remove.textContent = "Delete";
+            remove.setAttribute("aria-label", "Delete " + documentInfo.title);
+            remove.addEventListener("click", () => deleteCollectionItem(documentInfo, remove));
+            item.append(" ", remove);
+          }
           list.append(item);
         }
         collectionError.hidden = true;
@@ -233,6 +253,26 @@
       } catch (error) {
         collectionError.textContent = error.message;
         collectionError.hidden = false;
+      }
+    }
+
+    async function deleteCollectionItem(documentInfo, button) {
+      if (!window.confirm('Permanently delete "' + documentInfo.title + '" from the collection?')) return;
+      button.disabled = true;
+      try {
+        const response = await fetch("/collection/" + encodeURIComponent(documentInfo.id), { method: "DELETE" });
+        if (!response.ok) {
+          const data = await response.json();
+          throw new Error(typeof data.detail === "string" ? data.detail : "The item could not be deleted.");
+        }
+        result.hidden = true;
+        await refreshCollection();
+      } catch (error) {
+        clearTimeout(collectionTimer);
+        collectionError.textContent = error.message;
+        collectionError.hidden = false;
+      } finally {
+        button.disabled = false;
       }
     }
 
@@ -259,6 +299,29 @@
     });
     signOut.addEventListener("click", () => changeSession("/sign-out", {}));
     refreshCollection();
+
+    libraryImport.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const fields = libraryImport.querySelector("fieldset");
+      if (fields.disabled) return;
+      const title = new FormData(libraryImport).get("title").trim();
+      if (!title) return;
+      fields.disabled = true;
+      libraryStatus.hidden = false;
+      libraryStatus.textContent = "Fetching books from Open Library…";
+      try {
+        const response = await fetch("/imports/open-library?" + new URLSearchParams({ title }), { method: "POST" });
+        const data = await response.json();
+        if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "The import failed.");
+        libraryStatus.textContent = "Imported " + data.count + (data.count === 1 ? " book." : " books.");
+        libraryImport.reset();
+        await refreshCollection();
+      } catch (error) {
+        libraryStatus.textContent = error.message;
+      } finally {
+        fields.disabled = false;
+      }
+    });
 
     fileInput.addEventListener("change", () => {
       const csv = fileInput.files[0]?.name.toLowerCase().endsWith(".csv");
@@ -365,12 +428,12 @@
         sourceList.replaceChildren();
         excerpts.replaceChildren();
         for (const source of data.sources) {
-          const csv = source.kind === "csv";
-          const label = source.filename + (csv ? ", row " : ", page ") + source.page;
+          const locations = { csv: ", row ", json: ", record ", pdf: ", page " };
+          const label = source.filename + locations[source.kind] + source.page;
           const item = document.createElement("li");
           const link = document.createElement("a");
           link.textContent = label;
-          link.href = csv ? source.url : source.url + "#page=" + source.page;
+          link.href = source.kind === "pdf" ? source.url + "#page=" + source.page : source.url;
           link.target = "_blank";
           link.rel = "noopener";
           item.append(link);

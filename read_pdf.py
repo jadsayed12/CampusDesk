@@ -26,10 +26,11 @@ class GuidePage:
     text: str
     document_id: str | None = None
     department: str | None = None
+    external_url: str | None = None
 
     @property
     def source(self) -> str:
-        location = "row" if self.filename.endswith(".csv") else "page"
+        location = {".csv": "row", ".json": "record"}.get(Path(self.filename).suffix, "page")
         return f"{self.filename}, {location} {self.number}"
 
 

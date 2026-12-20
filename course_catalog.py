@@ -2,11 +2,7 @@
 
 import csv
 from io import StringIO
-from pathlib import Path
-
-from pypdf import PdfReader
-
-from read_pdf import GuidePage, extract_pages
+from read_pdf import GuidePage
 
 
 CSV_FIELDS = ("course_code", "course_name", "department", "prerequisite")
@@ -40,9 +36,3 @@ def course_rows(data: bytes | bytearray, filename: str, document_id: str | None 
     if not rows:
         raise ValueError("Add at least one course to the catalog.")
     return rows
-
-
-def read_source(path: Path, document_id: str | None = None) -> list[GuidePage]:
-    if path.suffix == ".csv":
-        return course_rows(path.read_bytes(), path.name, document_id)
-    return extract_pages(PdfReader(path), path.name, document_id)

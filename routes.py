@@ -6,19 +6,20 @@ from urllib.error import HTTPError, URLError
 from uuid import UUID
 
 import psycopg
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse
 from starlette.concurrency import run_in_threadpool
 
-from course_catalog import read_source
 from index_worker import job_statuses, queue_documents
+from open_library import LibraryError
 from schemas import DocumentMetadata, Login, Question
 from search_index import document_key
+from source_readers import read_source
 from services import documents as documents_service
 from services.accounts import ACCOUNTS, COOKIE, credentials_match, register_session, sessions
 from services.answers import NoSearchablePages, build_answer
 from services.documents import (
-    ROOT, MAX_UPLOAD_BYTES, clean_upload_filename, collection, department_visible,
+    ROOT, MAX_UPLOAD_BYTES, clean_upload_filename, collection, delete_collection_document, department_visible, import_library_books,
     save_course_catalog, save_pdf, single_pdf,
 )
 
@@ -54,6 +55,18 @@ def source_url(request: Request, filename: str, document_id: str | None, row: in
     return str(request.app.url_path_for("guide", filename=filename))
 
 
+def queue_collection_file(result: dict, metadata: DocumentMetadata) -> None:
+    database_url = getenv("CAMPUSDESK_DATABASE_URL")
+    if not database_url:
+        return
+    document_id = result["document_id"]
+    path = documents_service.UPLOADS / "catalog" / document_id / result["filename"]
+    try:
+        queue_documents(database_url, [(path, document_id, metadata.title, metadata.department)])
+    except psycopg.Error as error:
+        raise HTTPException(503, "File saved. Restart CampusDesk once PostgreSQL is back to queue indexing.") from error
+
+
 @router.get("/collection")
 def list_collection(request: Request):
     username = sessions.get(request.cookies.get(COOKIE))
@@ -71,12 +84,21 @@ def list_collection(request: Request):
         "documents": [
             {
                 **meta.model_dump(exclude={"course_departments"}), "filename": path.name,
+                "id": document_id,
                 "kind": path.suffix[1:], "url": source_url(request, path.name, document_id),
                 "index_status": statuses.get(document_key(path, document_id), "queued") if database_url else None,
             }
             for path, document_id, meta in documents
         ],
     }
+
+
+@router.delete("/collection/{document_id}", status_code=204)
+def delete_collection_item(document_id: UUID, request: Request):
+    if sessions.get(request.cookies.get(COOKIE)) != "admin":
+        raise HTTPException(403, "Sign in as admin to delete a collection item.")
+    delete_collection_document(document_id, getenv("CAMPUSDESK_DATABASE_URL"))
+    return Response(status_code=204)
 
 
 @router.get("/")
@@ -117,16 +139,23 @@ async def upload_document(
         result = await run_in_threadpool(save_course_catalog, data, filename, metadata)
     else:
         result = await run_in_threadpool(save_pdf, data, filename, storage, metadata, token)
-    database_url = getenv("CAMPUSDESK_DATABASE_URL")
-    if scope == "collection" and database_url:
-        document_id = result["document_id"]
-        path = documents_service.UPLOADS / storage / document_id / result["filename"]
-        try:
-            await run_in_threadpool(queue_documents, database_url, [
-                (path, document_id, metadata.title, metadata.department),
-            ])
-        except psycopg.Error as error:
-            raise HTTPException(503, "File saved. Restart CampusDesk once PostgreSQL is back to queue indexing.") from error
+    if scope == "collection":
+        await run_in_threadpool(queue_collection_file, result, metadata)
+    return result
+
+
+@router.post("/imports/open-library", status_code=201)
+def import_open_library(request: Request, title: str = Query(min_length=1, max_length=100)):
+    if sessions.get(request.cookies.get(COOKIE)) != "admin":
+        raise HTTPException(403, "Sign in as admin to import books.")
+    title = title.strip()
+    if not title:
+        raise HTTPException(422, "Enter a book title.")
+    try:
+        result, metadata = import_library_books(title)
+    except LibraryError as error:
+        raise HTTPException(error.status_code, str(error), headers=error.headers) from error
+    queue_collection_file(result, metadata)
     return result
 
 
@@ -156,11 +185,11 @@ def ask(body: Question, request: Request):
         "answer": answer,
         "sources": [{
             "filename": page.filename,
-            "kind": "csv" if page.filename.endswith(".csv") else "pdf",
+            "kind": page.filename.rsplit(".", 1)[-1],
             "page": page.number,
             "excerpt": page.text[:2500],
             "url": source_url(request, page.filename, page.document_id,
-                              row=page.number if page.filename.endswith(".csv") else None),
+                              row=page.number if not page.filename.endswith(".pdf") else None),
         } for page in cited_pages],
     }
 
@@ -181,10 +210,14 @@ def uploaded_guide(document_id: UUID, request: Request, row: int | None = None):
         if not records:
             break
         title = escape(metadata.title)
-        entries = "".join(f"<li><h2>Row {record.number}</h2><pre>{escape(record.text)}</pre></li>" for record in records)
+        label = "Record" if path.suffix == ".json" else "Row"
+        entries = []
+        for record in records:
+            link = f'<a href="{escape(record.external_url)}">View on Open Library</a>' if record.external_url else ""
+            entries.append(f"<li><h2>{label} {record.number}</h2><pre>{escape(record.text)}</pre>{link}</li>")
         return HTMLResponse(
             f'<!doctype html><html lang="en"><meta charset="utf-8"><title>{title}</title>'
-            f"<main><h1>{title}</h1><ul>{entries}</ul></main></html>",
+            f"<main><h1>{title}</h1><ul>{''.join(entries)}</ul></main></html>",
             headers={"Cache-Control": "private, no-store"},
         )
     return FileResponse(single_pdf(document_id, token), media_type="application/pdf")

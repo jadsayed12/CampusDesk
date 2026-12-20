@@ -2,10 +2,10 @@ import re
 from collections.abc import Callable
 from uuid import UUID
 
-from course_catalog import read_source
 from read_pdf import INSUFFICIENT, MODEL, GuidePage, ollama_request, rank_semantic
 from schemas import CitedAnswer, SearchPlan
 from search_index import find_collection_pages
+from source_readers import read_source
 from services.accounts import ACCOUNTS, sessions
 from services.documents import collection, department_visible, indexed_documents, single_pdf
 

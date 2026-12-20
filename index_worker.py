@@ -10,9 +10,20 @@ import psycopg
 from search_index import document_key, document_revision, index_document
 
 
+def lock_collection_job(connection, key: str) -> None:
+    # Serialize queueing and deletion separately from the worker's index lock.
+    connection.execute("SELECT pg_advisory_xact_lock(1, hashtext(%s))", (key,))
+
+
 def queue_documents(database_url: str, documents) -> None:
     with psycopg.connect(database_url, connect_timeout=4) as connection:
         for path, document_id, title, department in documents:
+            key = document_key(path, document_id)
+            lock_collection_job(connection, key)
+            try:
+                revision = document_revision(path, title, department)
+            except FileNotFoundError:
+                continue
             connection.execute(
                 """
                 INSERT INTO indexing_jobs (document_id, file_path, title, department, revision, status)
@@ -23,8 +34,7 @@ def queue_documents(database_url: str, documents) -> None:
                     status = 'queued', claimed_at = NULL, updated_at = now()
                 WHERE indexing_jobs.revision IS DISTINCT FROM EXCLUDED.revision
                 """,
-                (document_key(path, document_id), str(path), title, department,
-                 document_revision(path, title, department)),
+                (key, str(path), title, department, revision),
             )
 
 
