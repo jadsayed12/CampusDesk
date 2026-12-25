@@ -153,5 +153,5 @@ def build_answer(
             answer = f"{topic.strip()}\n{answer}"
         answers.append(answer)
         for page in citations:
-            cited_pages[(page.document_id, page.filename, page.number)] = page
+            cited_pages[(page.document_id, page.filename, page.number, page.chunk_number)] = page
     return "\n\n".join(answers), list(cited_pages.values())

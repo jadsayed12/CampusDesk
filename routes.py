@@ -187,6 +187,7 @@ def ask(body: Question, request: Request):
             "filename": page.filename,
             "kind": page.filename.rsplit(".", 1)[-1],
             "page": page.number,
+            "chunk": page.chunk_number,
             "excerpt": page.text[:2500],
             "url": source_url(request, page.filename, page.document_id,
                               row=page.number if not page.filename.endswith(".pdf") else None),

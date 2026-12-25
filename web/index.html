@@ -429,7 +429,8 @@
         excerpts.replaceChildren();
         for (const source of data.sources) {
           const locations = { csv: ", row ", json: ", record ", pdf: ", page " };
-          const label = source.filename + locations[source.kind] + source.page;
+          const passage = source.chunk > 1 ? ", passage " + source.chunk : "";
+          const label = source.filename + locations[source.kind] + source.page + passage;
           const item = document.createElement("li");
           const link = document.createElement("a");
           link.textContent = label;

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import psycopg
 from psycopg.types.json import Jsonb
-from read_pdf import EMBEDDING_MODEL, GuidePage, ollama_request
+from read_pdf import CHUNK_OVERLAP, CHUNK_SIZE, EMBEDDING_MODEL, GuidePage, ollama_request
 from source_readers import read_source
 
 
@@ -19,7 +19,10 @@ def document_key(path: Path, document_id: str | None) -> str:
 
 def document_revision(path: Path, title: str, department: str | None) -> str:
     stat = path.stat()
-    return json.dumps([stat.st_mtime_ns, stat.st_size, title, department, EMBEDDING_MODEL])
+    revision = [stat.st_mtime_ns, stat.st_size, title, department, EMBEDDING_MODEL]
+    if path.suffix.lower() == ".pdf":
+        revision.extend(["pdf-v1", CHUNK_SIZE, CHUNK_OVERLAP])
+    return json.dumps(revision)
 
 
 def index_document(connection, key: str, path: Path, title: str, department: str | None) -> None:
@@ -36,7 +39,6 @@ def index_document(connection, key: str, path: Path, title: str, department: str
         pages = read_source(path)
         if not pages:
             raise ValueError("The document has no readable text.")
-        vectors = embed([page.text for page in pages])
         connection.execute(
             """
             INSERT INTO documents (id, filename, title, department, metadata, embedding_model, revision)
@@ -49,12 +51,16 @@ def index_document(connection, key: str, path: Path, title: str, department: str
         )
         connection.execute("DELETE FROM document_pages WHERE document_id = %s", (key,))
         with connection.cursor() as cursor:
-            cursor.executemany(
-                """INSERT INTO document_pages (document_id, page_number, page_text, embedding, department)
-                   VALUES (%s, %s, %s, %s::vector, %s)""",
-                [(key, page.number, page.text, json.dumps(vector), page.department)
-                 for page, vector in zip(pages, vectors, strict=True)],
-            )
+            for start in range(0, len(pages), 32):
+                batch = pages[start:start + 32]
+                vectors = embed([page.text for page in batch])
+                cursor.executemany(
+                    """INSERT INTO document_pages
+                       (document_id, page_number, chunk_number, page_text, embedding, department)
+                       VALUES (%s, %s, %s, %s, %s::vector, %s)""",
+                    [(key, page.number, page.chunk_number, page.text, json.dumps(vector), page.department)
+                     for page, vector in zip(batch, vectors, strict=True)],
+                )
 
 
 def find_collection_pages(
@@ -70,17 +76,17 @@ def find_collection_pages(
         query_vector, = embed([question])
         rows = connection.execute(
             """
-            SELECT d.id, d.filename, p.page_number, p.page_text
+            SELECT d.id, d.filename, p.page_number, p.chunk_number, p.page_text
             FROM document_pages p JOIN documents d ON d.id = p.document_id
             JOIN indexing_jobs j ON j.document_id = d.id AND j.revision = d.revision
             WHERE d.id = ANY(%s) AND j.status = 'ready'
               AND (p.department IS NULL OR %s OR p.department = %s)
-            ORDER BY p.embedding <=> %s::vector, d.filename, p.page_number, d.id
+            ORDER BY p.embedding <=> %s::vector, d.filename, p.page_number, p.chunk_number, d.id
             LIMIT %s
             """,
             (list(source_ids), is_admin, department, json.dumps(query_vector), limit),
         ).fetchall()
     return [
-        GuidePage(filename, number, page_text, source_ids[key])
-        for key, filename, number, page_text in rows
+        GuidePage(filename, number, page_text, source_ids[key], chunk_number=chunk)
+        for key, filename, number, chunk, page_text in rows
     ]

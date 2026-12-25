@@ -36,7 +36,15 @@ With both Ollama models installed, run:
 .\.venv\Scripts\python.exe .\app.py
 ```
 
-Open [CampusDesk on your laptop](http://127.0.0.1:8000/). Try asking where to reset your campus password and how to request an official transcript. The local FastAPI endpoint retrieves up to four pages using semantic search and asks Qwen to answer using the supplied text. Each citation links to its PDF page. Expand **Read cited excerpts** to inspect the evidence. Press Ctrl+C in the terminal to stop the server.
+Open [CampusDesk on your laptop](http://127.0.0.1:8000/). Try asking where to reset your campus password and how to request an official transcript. The local FastAPI endpoint retrieves up to four passages using semantic search and asks Qwen to answer using the supplied text. Each citation links to its PDF page. Expand **Read cited excerpts** to inspect the evidence. Press Ctrl+C in the terminal to stop the server.
+
+### Long PDF pages
+
+CampusDesk splits each PDF page into passages of up to 900 characters with roughly 150 characters of overlap. It prefers word boundaries and keeps the original page number. A match near the bottom of a long page can therefore reach Qwen even when the start of the page is irrelevant. Short pages, CSV rows and Open Library records remain individual search units.
+
+For an existing PostgreSQL installation, stop the app and worker, rerun the schema command below, then restart both. The schema preserves existing rows. On startup the app queues PDFs for reindexing because their revision now includes the chunking settings. Wait for **Ready**. Single-use PDFs use the same splitting logic directly.
+
+Run `python -m unittest discover -s tests` to check passage boundaries and citations without Ollama or Docker.
 
 For compound questions, Qwen proposes up to four standalone search questions. CampusDesk searches each one and combines the answers and citations. This helps carry the subject across a follow-up such as “what’s the booking reference?”
 
@@ -112,7 +120,7 @@ Try **I forgot my login credentials**. In the live test, keyword search found no
 
 Hybrid search uses reciprocal rank fusion. A page at position `r` in either ranking gets `1 / (60 + r)` added to its total. A page found by both methods gets a contribution from each.
 
-This terminal prototype searches one page at a time and computes embeddings on demand. The local model can make mistakes, so use the displayed source to check an answer.
+This terminal prototype ranks passages and computes embeddings on demand. The local model can make mistakes, so use the displayed source to check an answer.
 
 ## Retrieval evaluation
 

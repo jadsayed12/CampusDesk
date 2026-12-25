@@ -2,6 +2,7 @@ import argparse
 import json
 import re
 from dataclasses import dataclass
+from collections.abc import Iterator
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -17,6 +18,8 @@ MODEL = "qwen2.5:1.5b-instruct"
 EMBEDDING_MODEL = "all-minilm"
 OLLAMA_URL = "http://127.0.0.1:11434"
 INSUFFICIENT = "The guide does not provide that information."
+CHUNK_SIZE = 900
+CHUNK_OVERLAP = 150
 
 
 @dataclass(frozen=True)
@@ -27,11 +30,13 @@ class GuidePage:
     document_id: str | None = None
     department: str | None = None
     external_url: str | None = None
+    chunk_number: int = 1
 
     @property
     def source(self) -> str:
         location = {".csv": "row", ".json": "record"}.get(Path(self.filename).suffix, "page")
-        return f"{self.filename}, {location} {self.number}"
+        suffix = f", passage {self.chunk_number}" if self.chunk_number > 1 else ""
+        return f"{self.filename}, {location} {self.number}{suffix}"
 
 
 def keywords(text: str) -> set[str]:
@@ -46,12 +51,35 @@ def read_pages() -> list[GuidePage]:
     return pages
 
 
+def split_page(text: str) -> Iterator[str]:
+    """Keep short pages intact and overlap long passages without crossing pages."""
+    start = 0
+    while start < len(text):
+        end = min(start + CHUNK_SIZE, len(text))
+        if end < len(text):
+            # Prefer a word boundary near the end, even on line-wrapped PDFs.
+            for pos in range(end, end - 100, -1):
+                if text[pos].isspace():
+                    end = pos
+                    break
+        passage = text[start:end].strip()
+        if passage:
+            yield passage
+        if end == len(text):
+            break
+        start = end - CHUNK_OVERLAP
+        for pos in range(start, start - 50, -1):
+            if text[pos - 1].isspace():
+                start = pos
+                break
+
+
 def extract_pages(reader: PdfReader, filename: str, document_id: str | None = None) -> list[GuidePage]:
     pages = []
     for number, page in enumerate(reader.pages, start=1):
         text = page.extract_text().strip()
-        if text:
-            pages.append(GuidePage(filename, number, text, document_id))
+        for chunk_number, passage in enumerate(split_page(text), start=1):
+            pages.append(GuidePage(filename, number, passage, document_id, chunk_number=chunk_number))
     return pages
 
 
